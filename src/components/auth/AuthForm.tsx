@@ -60,7 +60,7 @@ export function AuthForm({ initialMode = 'login', onSuccess, next, idPrefix, onM
   const cleanGrade = grade.trim()
 
   const emailInvalid = touched && !isEmail(email)
-  const passwordInvalid = touched && mode !== 'forgot' && password.length < 6
+  const passwordInvalid = touched && mode !== 'forgot' && (password.length < 8 || password.length > 72)
   const nameInvalid = touched && mode === 'register' && (cleanName.length < 2 || cleanName.length > 120)
   const usernameError =
     touched && mode === 'register'
@@ -73,7 +73,7 @@ export function AuthForm({ initialMode = 'login', onSuccess, next, idPrefix, onM
   const schoolInvalid = touched && mode === 'register' && (cleanSchool.length < 2 || cleanSchool.length > 160)
   const gradeError =
     touched && mode === 'register'
-      ? !cleanGrade
+      ? cleanGrade.length < 2
         ? isTeacher
           ? 'Lütfen branş bilgisini yaz.'
           : 'Lütfen sınıf veya hedef bilgisini yaz.'
@@ -101,7 +101,6 @@ export function AuthForm({ initialMode = 'login', onSuccess, next, idPrefix, onM
     setTouched(true)
     setError(null)
     setInfo(null)
-
     if (mode === 'register') {
       const hasInvalidField =
         cleanName.length < 2 ||
@@ -110,10 +109,11 @@ export function AuthForm({ initialMode = 'login', onSuccess, next, idPrefix, onM
         !USERNAME_RE.test(cleanUsername) ||
         cleanSchool.length < 2 ||
         cleanSchool.length > 160 ||
-        !cleanGrade ||
+        cleanGrade.length < 2 ||
         cleanGrade.length > 40 ||
         !isEmail(email) ||
-        password.length < 6
+        password.length < 8 ||
+        password.length > 72
 
       if (hasInvalidField) {
         setError('Lütfen tüm zorunlu alanları eksiksiz ve geçerli şekilde doldur.')
@@ -128,8 +128,8 @@ export function AuthForm({ initialMode = 'login', onSuccess, next, idPrefix, onM
         setError('Lütfen geçerli bir e-posta adresi gir.')
         return
       }
-      if (mode !== 'forgot' && password.length < 6) {
-        setError('Şifre en az 6 karakter olmalıdır.')
+      if (mode !== 'forgot' && (password.length < 8 || password.length > 72)) {
+        setError('Şifre 8 ile 72 karakter arasında olmalıdır.')
         return
       }
     }
@@ -379,7 +379,13 @@ export function AuthForm({ initialMode = 'login', onSuccess, next, idPrefix, onM
             id={`${idPrefix}-password`}
             label="Şifre"
             required={mode === 'register'}
-            error={passwordInvalid ? 'Şifre en az 6 karakter olmalı.' : undefined}
+            error={
+              passwordInvalid
+                ? password.length > 72
+                  ? 'Şifre en fazla 72 karakter olabilir.'
+                  : 'Şifre en az 8 karakter olmalı.'
+                : undefined
+            }
             aside={
               mode === 'login' ? (
                 <button type="button" onClick={() => setMode('forgot')} className="text-sm font-semibold text-brand hover:underline">
@@ -392,6 +398,8 @@ export function AuthForm({ initialMode = 'login', onSuccess, next, idPrefix, onM
               <input
                 id={`${idPrefix}-password`}
                 type={showPassword ? 'text' : 'password'}
+                minLength={8}
+                maxLength={72}
                 className="input pr-11"
                 autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
                 required
@@ -399,7 +407,7 @@ export function AuthForm({ initialMode = 'login', onSuccess, next, idPrefix, onM
                 onChange={(e) => setPassword(e.target.value)}
                 aria-invalid={passwordInvalid}
                 aria-describedby={passwordInvalid ? `${idPrefix}-password-error` : undefined}
-                placeholder={mode === 'register' ? 'En az 6 karakter' : '••••••••'}
+                placeholder={mode === 'register' ? '8–72 karakter' : '••••••••'}
               />
               <button
                 type="button"

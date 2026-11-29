@@ -25,7 +25,16 @@ import {
   uploadFile,
 } from '../../services/api'
 import { useAsync } from '../../hooks'
-import { detectPaymentProvider, formatPrice, isSafeHttpUrl } from '../../lib/utils'
+import {
+  detectPaymentProvider,
+  formatPrice,
+  hasPdfMagicBytes,
+  isSafeHttpsUrl,
+  isSafePdfDataUrl,
+  isSafePdfUrl,
+  isSafeRasterImageDataUrl,
+  isSafeRootRelativePath,
+} from '../../lib/utils'
 import { BookCover } from '../books/BookCover'
 import { Badge } from '../ui/Display'
 import { Button } from '../ui/Button'
@@ -121,7 +130,7 @@ export function BookManager({
     setCoverUrl(book.cover_url ?? '')
     setUploadedCoverKey(null)
     setFileUrl(book.file_url ?? '')
-    setUploadedPdfName(book.file_url?.startsWith('data:') ? 'Yüklenmiş Örnek PDF' : null)
+    setUploadedPdfName(isSafePdfDataUrl(book.file_url) ? 'Yüklenmiş Örnek PDF' : null)
     setUploadedPdfKey(null)
     setPageCount(book.page_count ? String(book.page_count) : '')
     setPublishedYear(book.published_year ? String(book.published_year) : '2026')
@@ -161,7 +170,17 @@ export function BookManager({
     setError(null)
     setUploadingPdf(true)
     try {
+      const headBuf = await file.slice(0, 4).arrayBuffer()
+      if (!hasPdfMagicBytes(new Uint8Array(headBuf))) {
+        throw new Error('Seçilen dosya geçerli bir PDF (%PDF imzalı) dosyası değil.')
+      }
       const uploaded = await uploadFile(file, { folder: 'book-files', maxDemoBytes: 1_500_000 })
+      if (!isSafePdfUrl(uploaded.url)) {
+        if (uploaded.key) {
+          void deleteUploadedFile(uploaded.key, { silent: true })
+        }
+        throw new Error('Yüklenen PDF verisi güvenlik doğrulamasından geçemedi.')
+      }
       if (uploadedPdfKey) {
         void deleteUploadedFile(uploadedPdfKey, { silent: true })
       }
@@ -185,26 +204,23 @@ export function BookManager({
       setError('Kitap başlığı en az 2 karakter olmalıdır.')
       return
     }
-    if (externalUrl.trim() && !isSafeHttpUrl(externalUrl)) {
+    if (externalUrl.trim() && !isSafeHttpsUrl(externalUrl)) {
       setError('Satın alma linki geçerli bir https:// adresi olmalıdır (Shopier / iyzico URL).')
       return
     }
     if (
       coverUrl.trim() &&
-      !coverUrl.trim().startsWith('/') &&
-      !coverUrl.trim().startsWith('data:image/') &&
-      !isSafeHttpUrl(coverUrl)
+      !isSafeRootRelativePath(coverUrl) &&
+      !isSafeRasterImageDataUrl(coverUrl) &&
+      !isSafeHttpsUrl(coverUrl)
     ) {
-      setError('Kapak görseli için geçerli bir URL girin, görsel yükleyin veya otomatik kapak için boş bırakın.')
+      setError('Kapak görseli için güvenli bir https:// URL girin, görsel yükleyin veya otomatik kapak için boş bırakın.')
       return
     }
-    if (
-      fileUrl.trim() &&
-      !fileUrl.trim().startsWith('/') &&
-      !fileUrl.trim().startsWith('data:') &&
-      !isSafeHttpUrl(fileUrl)
-    ) {
-      setError('Örnek PDF için geçerli bir URL girin veya dosya yükleyin.')
+    if (fileUrl.trim() && !isSafePdfUrl(fileUrl)) {
+      setError(
+        'Örnek PDF için yalnızca güvenli https:// adresi, / ile başlayan yerel yol veya %PDF doğrulamasından geçen PDF dosyası kabul edilir.',
+      )
       return
     }
 
@@ -499,7 +515,7 @@ export function BookManager({
                 <input
                   id="bk-pdf"
                   className="input text-sm"
-                  value={fileUrl.startsWith('data:') ? '' : fileUrl}
+                  value={isSafePdfDataUrl(fileUrl) ? '' : fileUrl}
                   onChange={(e) => {
                     setFileUrl(e.target.value)
                     setUploadedPdfName(null)
@@ -756,7 +772,7 @@ export function BookManager({
                         <Badge tone={b.price && b.price > 0 ? 'sun' : 'success'}>{formatPrice(b.price)}</Badge>
                         {b.category && <Badge tone="brand">{b.category.name}</Badge>}
                         {prov && <Badge tone="neutral">{prov.label}</Badge>}
-                        {b.file_url && <Badge tone="neutral">Örnek PDF</Badge>}
+                        {isSafePdfUrl(b.file_url) && <Badge tone="neutral">Örnek PDF</Badge>}
                       </div>
                       <Link
                         to={`/kitaplar/${b.slug}`}

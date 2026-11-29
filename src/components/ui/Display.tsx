@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { siteConfig } from '../../config/site'
 import { cn, initials, roleLabels } from '../../lib/utils'
@@ -60,10 +60,19 @@ const avatarColors = [
 ]
 
 export function Avatar({ name, src, size = 'md', className }: { name: string | null | undefined; src?: string | null; size?: 'sm' | 'md' | 'lg' | 'xl'; className?: string }) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null)
   const dim = { sm: 'size-8 text-xs', md: 'size-10 text-sm', lg: 'size-14 text-lg', xl: 'size-24 text-3xl' }[size]
   const color = avatarColors[(name ?? '').length % avatarColors.length]
-  if (src) {
-    return <img src={src} alt="" className={cn('shrink-0 rounded-full object-cover ring-2 ring-white dark:ring-card', dim, className)} referrerPolicy="no-referrer" />
+  if (src && failedSrc !== src) {
+    return (
+      <img
+        src={src}
+        alt=""
+        onError={() => setFailedSrc(src)}
+        className={cn('shrink-0 rounded-full object-cover ring-2 ring-white dark:ring-card', dim, className)}
+        referrerPolicy="no-referrer"
+      />
+    )
   }
   return (
     <span className={cn('grid shrink-0 place-items-center rounded-full font-bold ring-2 ring-white dark:ring-card', dim, color, className)} aria-hidden>
@@ -108,7 +117,7 @@ export function CategoryTag({ name, color, className }: { name: string; color?: 
 // ---------------------------------------------------------------
 export function PageHeader({ eyebrow, title, description, actions, children }: { eyebrow?: string; title: ReactNode; description?: ReactNode; actions?: ReactNode; children?: ReactNode }) {
   return (
-    <header className="border-b border-line bg-paper-deep/60">
+    <header className="relative z-20 border-b border-line bg-paper-deep/60">
       <div className="container-page py-10 sm:py-14">
         <div className="flex flex-col gap-6 sm:flex-row sm:items-end sm:justify-between">
           <div className="max-w-2xl animate-fade-up">

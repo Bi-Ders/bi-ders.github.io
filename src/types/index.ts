@@ -9,6 +9,7 @@ export type Profile = {
   school: string | null
   grade: string | null
   role: Role
+  requested_teacher?: boolean
   created_at: string
   /** Yalnızca istemci tarafında doldurulur (auth.users'tan) */
   email?: string | null
@@ -66,6 +67,10 @@ export type ForumTopic = {
   like_count?: number
   last_activity_at: string
   created_at: string
+  /** Öğretmen silme talebi: dolu ise içerik gizlidir ve yönetici onayı bekler */
+  is_hidden?: boolean
+  deletion_requested_at?: string | null
+  deletion_requested_by?: string | null
   author?: AuthorSummary | null
   category?: Category | null
 }
@@ -78,7 +83,25 @@ export type ForumReply = {
   is_accepted: boolean
   like_count?: number
   created_at: string
+  is_hidden?: boolean
+  deletion_requested_at?: string | null
+  deletion_requested_by?: string | null
   author?: AuthorSummary | null
+}
+
+export type ForumItemType = 'topic' | 'reply'
+
+/** Yönetici panelinde listelenen, öğretmen tarafından silinmesi talep edilmiş forum içeriği */
+export type PendingForumItem = {
+  type: ForumItemType
+  id: string
+  topic_id: string
+  /** Konu için başlık; cevap için ait olduğu konunun başlığı */
+  title: string
+  body: string
+  author: AuthorSummary | null
+  deletion_requested_at: string
+  requested_by: AuthorSummary | null
 }
 
 export type Difficulty = 'easy' | 'medium' | 'hard'

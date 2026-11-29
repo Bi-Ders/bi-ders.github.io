@@ -28,11 +28,20 @@ import {
 import { useAuth } from '../context/AuthContext'
 import { useAsync, useLockBody, usePageMeta } from '../hooks'
 import { getBookBySlug, getBooks, isFavorite, toggleFavorite } from '../services/api'
-import { assetUrl, cn, detectPaymentProvider, formatPrice, slugify } from '../lib/utils'
+import {
+  assetUrl,
+  cn,
+  decodeSafePdfDataUrl,
+  detectPaymentProvider,
+  formatPrice,
+  isSafeHttpsUrl,
+  isSafePdfUrl,
+  slugify,
+} from '../lib/utils'
 import { BookCover } from '../components/books/BookCover'
 import { Avatar, Badge, CategoryTag } from '../components/ui/Display'
 import { Button, ButtonLink, buttonClass } from '../components/ui/Button'
-import { EmptyState, ErrorState, Skeleton } from '../components/ui/Feedback'
+import { Alert, EmptyState, ErrorState, Skeleton } from '../components/ui/Feedback'
 import type { Book } from '../types'
 
 type PreviewMode = 'pdf' | 'reader'
@@ -97,32 +106,44 @@ function buildBookSampleHtml(book: Book): string {
 </html>`
 }
 
-/** Data URL (base64 PDF) için güvenli Blob URL üretir; normal URL'yi doğrudan döner */
+/**
+ * Yalnızca güvenli https://, / yerel yol ve %PDF sihirli bayt doğrulamasından geçen
+ * data:application/pdf;base64, verilerini kabul eder; harici blob: ve güvensiz şemaları engeller.
+ */
 function useResolvedPdfUrl(rawUrl: string | null): string | null {
-  const resolved = assetUrl(rawUrl)
-  const [blobUrl, setBlobUrl] = useState<string | null>(null)
-  const isDataPdf = Boolean(resolved && resolved.startsWith('data:'))
+  const trimmed = rawUrl?.trim() ?? ''
+
+  const safeStaticOrHttpsUrl = useMemo(() => {
+    if (!trimmed || trimmed.toLowerCase().startsWith('data:') || !isSafePdfUrl(trimmed)) {
+      return null
+    }
+    return assetUrl(trimmed)
+  }, [trimmed])
+
+  const pdfBytes = useMemo(
+    () => (trimmed.toLowerCase().startsWith('data:') ? decodeSafePdfDataUrl(trimmed) : null),
+    [trimmed],
+  )
+
+  const [blobState, setBlobState] = useState<{ source: Uint8Array<ArrayBuffer>; url: string } | null>(null)
 
   useEffect(() => {
-    if (!isDataPdf || !resolved) return
+    if (!pdfBytes) return
     let active = true
-    let created: string | null = null
-    fetch(resolved)
-      .then((res) => res.blob())
-      .then((blob) => {
-        if (!active) return
-        created = URL.createObjectURL(blob)
-        setBlobUrl(created)
-      })
-      .catch(() => undefined)
+    const blob = new Blob([pdfBytes], { type: 'application/pdf' })
+    const created = URL.createObjectURL(blob)
+    queueMicrotask(() => {
+      if (active) setBlobState({ source: pdfBytes, url: created })
+    })
     return () => {
       active = false
-      if (created) URL.revokeObjectURL(created)
+      URL.revokeObjectURL(created)
     }
-  }, [isDataPdf, resolved])
+  }, [pdfBytes])
 
-  if (!resolved) return null
-  return isDataPdf ? blobUrl : resolved
+  if (safeStaticOrHttpsUrl) return safeStaticOrHttpsUrl
+  if (pdfBytes && blobState?.source === pdfBytes) return blobState.url
+  return null
 }
 
 export function BookDetailPage() {
@@ -199,17 +220,25 @@ function BookDetailContent({
 }) {
   const [fav, setFav] = useState(false)
   const [favBusy, setFavBusy] = useState(false)
+  const [favError, setFavError] = useState<string | null>(null)
   const pdfSrc = useResolvedPdfUrl(book.file_url)
   const hasPdf = Boolean(pdfSrc)
   const hasReaderPages = Boolean(book.sample_pages?.length)
 
-  const [previewMode, setPreviewMode] = useState<PreviewMode>(book.file_url ? 'pdf' : 'reader')
+  const [previewMode, setPreviewMode] = useState<PreviewMode>(() =>
+    isSafePdfUrl(book.file_url) ? 'pdf' : 'reader',
+  )
   const [pageIdx, setPageIdx] = useState(0)
   const [pdfFullscreen, setPdfFullscreen] = useState(false)
 
   useEffect(() => {
-    if (!userId) return
     let active = true
+    if (!userId) {
+      Promise.resolve().then(() => active && setFav(false))
+      return () => {
+        active = false
+      }
+    }
     isFavorite(userId, 'book', book.id)
       .then((res) => {
         if (active) setFav(res)
@@ -222,9 +251,13 @@ function BookDetailContent({
 
   const handleFavorite = async () => {
     if (!userId) return onOpenLogin()
+    if (favBusy) return
     setFavBusy(true)
+    setFavError(null)
     try {
       setFav(await toggleFavorite(userId, 'book', book.id))
+    } catch (err) {
+      setFavError((err as Error).message)
     } finally {
       setFavBusy(false)
     }
@@ -385,7 +418,7 @@ function BookDetailContent({
                 </div>
 
                 <div className="mt-5 flex flex-wrap gap-3">
-                  {book.external_url ? (
+                  {book.external_url && isSafeHttpsUrl(book.external_url) ? (
                     <a
                       href={book.external_url}
                       target="_blank"
@@ -416,13 +449,19 @@ function BookDetailContent({
                     variant={fav ? 'primary' : 'secondary'}
                     size="lg"
                     loading={favBusy}
-                    onClick={handleFavorite}
+                    onClick={() => void handleFavorite()}
                     icon={fav ? <BookmarkCheck className="size-4" /> : <Bookmark className="size-4" />}
                     aria-label={fav ? 'Favorilerden çıkar' : 'Favorilere ekle'}
                   >
                     {fav ? 'Kaydedildi' : 'Kaydet'}
                   </Button>
                 </div>
+
+                {favError && (
+                  <Alert tone="error" className="mt-4">
+                    {favError}
+                  </Alert>
+                )}
 
                 {book.external_url && (
                   <p className="mt-3.5 flex items-center gap-1.5 text-xs text-muted">

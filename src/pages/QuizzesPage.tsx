@@ -7,6 +7,7 @@ import { difficultyLabels } from '../lib/utils'
 import { Badge, CategoryTag, Chip, PageHeader } from '../components/ui/Display'
 import { Button, ButtonLink } from '../components/ui/Button'
 import { EmptyState, ErrorState, GridSkeleton } from '../components/ui/Feedback'
+import { SubjectFilterPopover } from '../components/ui/SubjectFilterPopover'
 import type { Difficulty } from '../types'
 
 const QUIZ_GRADIENTS = [
@@ -72,9 +73,9 @@ export function QuizzesPage() {
           </ButtonLink>
         }
       >
-        <div className="space-y-4">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="relative w-full sm:max-w-xs">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+            <div className="relative w-full sm:w-72">
               <Search className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-muted" aria-hidden />
               <input
                 type="search"
@@ -86,25 +87,22 @@ export function QuizzesPage() {
               />
             </div>
 
-            <div className="flex flex-wrap gap-2" role="group" aria-label="Zorluk filtresi">
-              <Chip active={!difficulty} onClick={() => setFilter('zorluk', '')}>
-                Tüm Zorluklar
-              </Chip>
-              {(['easy', 'medium', 'hard'] as Difficulty[]).map((d) => (
-                <Chip key={d} active={difficulty === d} onClick={() => setFilter('zorluk', d)}>
-                  {difficultyLabels[d]}
-                </Chip>
-              ))}
-            </div>
+            <SubjectFilterPopover
+              categories={categories.data ?? []}
+              loading={categories.loading}
+              value={categorySlug}
+              onChange={(slug) => setFilter('kategori', slug)}
+              className="self-start sm:self-auto"
+            />
           </div>
 
-          <div className="flex flex-wrap gap-2">
-            <Chip active={!categorySlug} onClick={() => setFilter('kategori', '')}>
-              Tüm Dersler
+          <div className="flex flex-wrap gap-2" role="group" aria-label="Zorluk filtresi">
+            <Chip active={!difficulty} onClick={() => setFilter('zorluk', '')}>
+              Tüm Zorluklar
             </Chip>
-            {(categories.data ?? []).map((c) => (
-              <Chip key={c.id} active={categorySlug === c.slug} onClick={() => setFilter('kategori', c.slug)}>
-                {c.name}
+            {(['easy', 'medium', 'hard'] as Difficulty[]).map((d) => (
+              <Chip key={d} active={difficulty === d} onClick={() => setFilter('zorluk', d)}>
+                {difficultyLabels[d]}
               </Chip>
             ))}
           </div>

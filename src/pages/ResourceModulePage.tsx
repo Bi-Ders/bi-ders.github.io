@@ -15,11 +15,19 @@ import {
 import { siteConfig } from '../config/site'
 import { useAsync, useLockBody, usePageMeta } from '../hooks'
 import { getCategories, getModuleResources, recordResourceDownload } from '../services/api'
-import { formatDate, formatNumber, slugify } from '../lib/utils'
+import {
+  formatDate,
+  formatNumber,
+  isSafePdfDataUrl,
+  resolveSafeOpenUrl,
+  sanitizeCardGradient,
+  slugify,
+} from '../lib/utils'
 import { ModuleIcon } from '../components/modules/ModuleIcon'
-import { Avatar, Badge, CategoryTag, Chip, PageHeader } from '../components/ui/Display'
+import { Avatar, Badge, CategoryTag, PageHeader } from '../components/ui/Display'
 import { Button } from '../components/ui/Button'
 import { Alert, EmptyState, ErrorState, GridSkeleton } from '../components/ui/Feedback'
+import { SubjectFilterPopover } from '../components/ui/SubjectFilterPopover'
 import type { ModuleResource, ResourceModuleKey } from '../types'
 
 type ModuleMeta = {
@@ -164,23 +172,45 @@ export function ResourceModulePage({ module }: { module: ResourceModuleKey }) {
   const hasFilters = Boolean(grade || categorySlug || unit || query)
 
   const handleDownload = (resource: ModuleResource) => {
-    const currentCount = downloadCounts[resource.id] ?? resource.download_count
-    const nextCount = recordResourceDownload(resource.id, currentCount)
-    setDownloadCounts((prev) => ({ ...prev, [resource.id]: nextCount }))
+    const safeDocDataUrlRe =
+      /^data:(application\/vnd\.openxmlformats-officedocument\.(presentationml\.presentation|wordprocessingml\.document)|application\/zip);base64,[A-Za-z0-9+/=\s]+$/i
 
     if (resource.file_url) {
-      if (resource.file_url.startsWith('data:')) {
+      const rawFileUrl = resource.file_url.trim()
+      if (rawFileUrl.toLowerCase().startsWith('data:')) {
+        const isAllowedData = isSafePdfDataUrl(rawFileUrl) || safeDocDataUrlRe.test(rawFileUrl)
+        if (!isAllowedData) {
+          setToast('Güvensiz dosya bağlantısı engellendi.')
+          return
+        }
+        const currentCount = downloadCounts[resource.id] ?? resource.download_count
+        const nextCount = recordResourceDownload(resource.id, currentCount)
+        setDownloadCounts((prev) => ({ ...prev, [resource.id]: nextCount }))
+
         const ext = resource.format.toLowerCase()
         const a = document.createElement('a')
-        a.href = resource.file_url
+        a.href = rawFileUrl
         a.download = `${slugify(resource.title) || resource.id}.${ext}`
         document.body.appendChild(a)
         a.click()
         a.remove()
       } else {
-        window.open(resource.file_url, '_blank', 'noopener,noreferrer')
+        const safeUrl = resolveSafeOpenUrl(rawFileUrl)
+        if (!safeUrl) {
+          setToast('Güvensiz dosya bağlantısı engellendi.')
+          return
+        }
+        const currentCount = downloadCounts[resource.id] ?? resource.download_count
+        const nextCount = recordResourceDownload(resource.id, currentCount)
+        setDownloadCounts((prev) => ({ ...prev, [resource.id]: nextCount }))
+
+        window.open(safeUrl, '_blank', 'noopener,noreferrer')
       }
     } else {
+      const currentCount = downloadCounts[resource.id] ?? resource.download_count
+      const nextCount = recordResourceDownload(resource.id, currentCount)
+      setDownloadCounts((prev) => ({ ...prev, [resource.id]: nextCount }))
+
       const html = buildPrintableHtml(resource, modConfig.label)
       const blob = new Blob([html], { type: 'text/html;charset=utf-8' })
       const url = URL.createObjectURL(blob)
@@ -213,10 +243,10 @@ export function ResourceModulePage({ module }: { module: ResourceModuleKey }) {
         }
         description={meta.description}
       >
-        <div className="space-y-4">
-          <div className="grid gap-3 md:grid-cols-12">
+        <div className="space-y-3">
+          <div className="grid grid-cols-2 gap-2.5 md:grid-cols-12 md:gap-3">
             {/* Arama */}
-            <div className="relative md:col-span-4">
+            <div className="relative col-span-2 md:col-span-4">
               <Search className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-muted" aria-hidden />
               <input
                 type="search"
@@ -229,7 +259,7 @@ export function ResourceModulePage({ module }: { module: ResourceModuleKey }) {
             </div>
 
             {/* Sınıf filtresi */}
-            <div className="md:col-span-3">
+            <div className="col-span-1 md:col-span-3">
               <select
                 aria-label="Sınıf filtresi"
                 value={grade}
@@ -246,7 +276,7 @@ export function ResourceModulePage({ module }: { module: ResourceModuleKey }) {
             </div>
 
             {/* Ünite filtresi */}
-            <div className="md:col-span-3">
+            <div className="col-span-1 md:col-span-3">
               <select
                 aria-label="Ünite filtresi"
                 value={unit}
@@ -263,7 +293,7 @@ export function ResourceModulePage({ module }: { module: ResourceModuleKey }) {
             </div>
 
             {/* Temizle */}
-            <div className="flex items-center md:col-span-2">
+            <div className="col-span-2 flex items-center md:col-span-2">
               {hasFilters ? (
                 <Button variant="secondary" className="w-full" onClick={clearFilters} icon={<RotateCcw className="size-4" />}>
                   Temizle
@@ -277,16 +307,14 @@ export function ResourceModulePage({ module }: { module: ResourceModuleKey }) {
             </div>
           </div>
 
-          {/* Ders filtresi çipleri */}
-          <div className="flex flex-wrap gap-2">
-            <Chip active={!categorySlug} onClick={() => setFilter('ders', '')}>
-              Tüm Dersler
-            </Chip>
-            {(categories.data ?? []).map((c) => (
-              <Chip key={c.id} active={categorySlug === c.slug} onClick={() => setFilter('ders', c.slug)}>
-                {c.name}
-              </Chip>
-            ))}
+          {/* Ders filtresi popover */}
+          <div className="flex flex-wrap items-center gap-2.5">
+            <SubjectFilterPopover
+              categories={categories.data ?? []}
+              loading={categories.loading}
+              value={categorySlug}
+              onChange={(slug) => setFilter('ders', slug)}
+            />
           </div>
         </div>
       </PageHeader>
@@ -327,10 +355,11 @@ export function ResourceModulePage({ module }: { module: ResourceModuleKey }) {
           <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
             {resources.data.items.map((item) => {
               const dlCount = downloadCounts[item.id] ?? item.download_count
+              const safeGradient = sanitizeCardGradient(item.gradient, modConfig.gradient)
               return (
                 <article key={item.id} className="card card-hover flex flex-col overflow-hidden">
                   {/* Tailwind CSS Gradyan Kapak */}
-                  <div className={`relative flex h-36 flex-col justify-between bg-gradient-to-br ${item.gradient} p-4 text-white`}>
+                  <div className={`relative flex h-36 flex-col justify-between bg-gradient-to-br ${safeGradient} p-4 text-white`}>
                     <div className="flex items-center justify-between gap-2">
                       <span className="inline-flex items-center gap-1 rounded-full bg-white/20 px-2.5 py-0.5 text-xs font-bold backdrop-blur-xs">
                         {item.grade}
@@ -450,6 +479,16 @@ function DocumentPreviewModal({
     win.print()
   }
 
+  const safeModalGradient = sanitizeCardGradient(resource.gradient)
+  const safeExternalFileUrl = resource.file_url ? resolveSafeOpenUrl(resource.file_url) : null
+  const safePdfPreviewUrl = resource.file_url
+    ? isSafePdfDataUrl(resource.file_url)
+      ? resource.file_url.trim()
+      : safeExternalFileUrl && safeExternalFileUrl.toLowerCase().endsWith('.pdf')
+        ? safeExternalFileUrl
+        : null
+    : null
+
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4">
       <div className="absolute inset-0 animate-fade-in bg-[#091129]/55 backdrop-blur-[2px] dark:bg-[#050a1a]/75" onClick={onClose} aria-hidden />
@@ -460,7 +499,7 @@ function DocumentPreviewModal({
         className="relative flex max-h-[92dvh] w-full max-w-3xl animate-pop-in flex-col overflow-hidden rounded-t-3xl border border-line bg-paper shadow-[var(--shadow-pop)] sm:rounded-3xl"
       >
         {/* Gradyan üst başlık */}
-        <div className={`relative bg-gradient-to-br ${resource.gradient} p-6 text-white sm:p-7`}>
+        <div className={`relative bg-gradient-to-br ${safeModalGradient} p-6 text-white sm:p-7`}>
           <button
             type="button"
             onClick={onClose}
@@ -486,15 +525,15 @@ function DocumentPreviewModal({
         <div className="flex-1 space-y-5 overflow-y-auto p-6">
           <p className="text-[15px] leading-relaxed text-ink-soft">{resource.summary}</p>
 
-          {resource.file_url && (
+          {resource.file_url && (safeExternalFileUrl || safePdfPreviewUrl || resource.file_url.startsWith('data:')) && (
             <div className="rounded-2xl border border-brand/25 bg-brand-soft/45 p-4 text-sm">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-bold text-ink">
                   Ekli Dosya ({resource.format} · {resource.file_size})
                 </span>
-                {!resource.file_url.startsWith('data:') && (
+                {safeExternalFileUrl && (
                   <a
-                    href={resource.file_url}
+                    href={safeExternalFileUrl}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="font-bold text-brand hover:underline"
@@ -503,10 +542,9 @@ function DocumentPreviewModal({
                   </a>
                 )}
               </div>
-              {(resource.file_url.startsWith('data:application/pdf') ||
-                resource.file_url.toLowerCase().endsWith('.pdf')) && (
+              {safePdfPreviewUrl && (
                 <iframe
-                  src={resource.file_url}
+                  src={safePdfPreviewUrl}
                   title={`${resource.title} PDF önizleme`}
                   className="mt-3 h-80 w-full rounded-xl border border-line bg-white"
                 />

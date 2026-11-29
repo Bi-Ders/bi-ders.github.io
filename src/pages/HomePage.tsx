@@ -28,7 +28,7 @@ export function HomePage() {
       {/* Hero */}
       <section className="border-b border-line bg-paper-deep/50">
         <div className="container-page grid items-center gap-10 py-10 sm:py-14 lg:grid-cols-12 lg:py-16">
-          <div className="animate-fade-up lg:col-span-7">
+          <div className="relative z-20 animate-fade-up lg:col-span-7">
             <h1 className="text-4xl leading-[1.08] font-extrabold sm:text-5xl lg:text-[54px]">
               Öğrenmenin en kısa yolu: <span className="marker">Bi Ders!</span>
             </h1>
@@ -43,12 +43,22 @@ export function HomePage() {
               placeholder="Paragraf, üslü ifadeler, fen bilimleri, LGS ara…"
             />
 
-            <div className="mt-6 flex flex-wrap items-center gap-3">
-              <ButtonLink to="/dersler" size="lg" icon={<BookOpen className="size-4" aria-hidden />}>
+            <div className="mt-6 flex flex-row items-center gap-2.5 sm:gap-3">
+              <ButtonLink
+                to="/dersler"
+                size="lg"
+                icon={<BookOpen className="size-4 shrink-0" aria-hidden />}
+                className="flex-1 max-sm:h-11 max-sm:gap-1.5 max-sm:px-3.5 max-sm:text-sm max-[360px]:px-2.5 max-[360px]:text-[13px] sm:flex-none"
+              >
                 Derslere Başla
               </ButtonLink>
               {user ? (
-                <ButtonLink to="/profil" variant="secondary" size="lg">
+                <ButtonLink
+                  to="/profil"
+                  variant="secondary"
+                  size="lg"
+                  className="flex-1 max-sm:h-11 max-sm:gap-1.5 max-sm:px-3.5 max-sm:text-sm max-[360px]:px-2.5 max-[360px]:text-[13px] sm:flex-none"
+                >
                   Profilime Git
                 </ButtonLink>
               ) : (
@@ -56,8 +66,8 @@ export function HomePage() {
                   variant="sun"
                   size="lg"
                   onClick={() => openAuth('register')}
-                  icon={<Sparkles className="size-4" aria-hidden />}
-                  className="dark:border-sun/65 dark:bg-card dark:text-sun dark:shadow-none dark:hover:bg-[#203673]"
+                  icon={<Sparkles className="size-4 shrink-0" aria-hidden />}
+                  className="flex-1 max-sm:h-11 max-sm:gap-1.5 max-sm:px-3.5 max-sm:text-sm max-[360px]:px-2.5 max-[360px]:text-[13px] sm:flex-none dark:border-sun/65 dark:bg-card dark:text-sun dark:shadow-none dark:hover:bg-[#203673]"
                 >
                   Ücretsiz Katıl
                 </Button>
@@ -78,8 +88,8 @@ export function HomePage() {
       </section>
 
       {/* 8 Ana Eğitim Modülü */}
-      <section aria-labelledby="sec-modules" className="container-page pt-14">
-        <div className="flex flex-wrap items-end justify-between gap-4">
+      <section aria-labelledby="sec-modules" className="container-page pt-10 sm:pt-14">
+        <div className="flex flex-wrap items-end justify-between gap-3 sm:gap-4">
           <div>
             <p className="eyebrow">8 Eğitim Modülü</p>
             <h2 id="sec-modules" className="mt-1 text-2xl font-extrabold sm:text-3xl">
@@ -89,27 +99,30 @@ export function HomePage() {
           <p className="text-sm text-muted">Ders notlarından interaktif oyunlara, online testlerden öğretmen evraklarına.</p>
         </div>
 
-        <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="mt-5 grid grid-cols-2 gap-3 sm:mt-6 sm:gap-4 lg:grid-cols-4">
           {siteConfig.educationModules.map((mod) => (
             <Link
               key={mod.key}
               to={mod.to}
-              className="group card card-hover flex flex-col overflow-hidden"
+              className="group card card-hover flex flex-col overflow-hidden max-sm:rounded-xl"
             >
-              <div className={`flex h-24 items-start justify-between bg-gradient-to-br ${mod.gradient} p-4 text-white`}>
-                <span className="grid size-10 place-items-center rounded-xl bg-white/20 backdrop-blur-xs transition-transform duration-200 group-hover:scale-105">
-                  <ModuleIcon name={mod.icon} className="size-5" />
+              <div className={`flex h-14 items-center justify-between gap-1.5 bg-gradient-to-br ${mod.gradient} px-3 py-2.5 text-white sm:h-24 sm:items-start sm:p-4`}>
+                <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-white/20 backdrop-blur-xs transition-transform duration-200 group-hover:scale-105 sm:size-10 sm:rounded-xl">
+                  <ModuleIcon name={mod.icon} className="size-4 sm:size-5" />
                 </span>
-                <span className="rounded-full bg-white/20 px-2.5 py-0.5 text-[11px] font-bold backdrop-blur-xs">
+                <span className="truncate rounded-full bg-white/20 px-2 py-0.5 text-[10px] font-bold backdrop-blur-xs sm:px-2.5 sm:text-[11px]">
                   {mod.badge}
                 </span>
               </div>
-              <div className="flex flex-1 flex-col p-4">
-                <h3 className="flex items-center justify-between gap-2 font-display text-lg font-extrabold text-ink group-hover:text-brand">
-                  <span>{mod.label}</span>
-                  <ArrowRight className="size-4 shrink-0 text-muted transition-transform group-hover:translate-x-0.5 group-hover:text-brand" aria-hidden />
+              <div className="flex flex-1 flex-col p-3 sm:p-4">
+                <h3 className="flex items-center justify-between gap-1.5 font-display text-[15px] leading-snug font-extrabold text-ink group-hover:text-brand sm:gap-2 sm:text-lg">
+                  <span className="truncate sm:hidden">{mod.shortLabel}</span>
+                  <span className="hidden truncate sm:inline">{mod.label}</span>
+                  <ArrowRight className="size-3.5 shrink-0 text-muted transition-transform group-hover:translate-x-0.5 group-hover:text-brand sm:size-4" aria-hidden />
                 </h3>
-                <p className="mt-1.5 text-sm leading-relaxed text-muted">{mod.description}</p>
+                <p className="mt-1 line-clamp-2 text-xs leading-snug text-muted sm:mt-1.5 sm:line-clamp-none sm:text-sm sm:leading-relaxed">
+                  {mod.description}
+                </p>
               </div>
             </Link>
           ))}

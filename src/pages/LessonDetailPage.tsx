@@ -7,7 +7,7 @@ import { getContentBySlug, isFavorite, toggleFavorite } from '../services/api'
 import { contentTypeLabels, formatDate, formatNumber } from '../lib/utils'
 import { Avatar, Badge, CategoryTag, RoleBadge } from '../components/ui/Display'
 import { Button, ButtonLink } from '../components/ui/Button'
-import { EmptyState, ErrorState, Skeleton } from '../components/ui/Feedback'
+import { Alert, EmptyState, ErrorState, Skeleton } from '../components/ui/Feedback'
 
 export function LessonDetailPage() {
   const { slug = '' } = useParams()
@@ -15,22 +15,36 @@ export function LessonDetailPage() {
   const { data: content, error, loading, reload } = useAsync(() => getContentBySlug(slug), [slug])
   const [fav, setFav] = useState(false)
   const [favBusy, setFavBusy] = useState(false)
+  const [favError, setFavError] = useState<string | null>(null)
+  const contentId = content?.id ?? null
 
   usePageMeta(content?.title ?? 'Ders', content?.summary ?? undefined)
 
   useEffect(() => {
-    if (!user || !content) return setFav(false)
-    isFavorite(user.id, 'content', content.id)
-      .then(setFav)
+    let active = true
+    if (!user?.id || !contentId) {
+      Promise.resolve().then(() => active && setFav(false))
+      return () => {
+        active = false
+      }
+    }
+    isFavorite(user.id, 'content', contentId)
+      .then((res) => active && setFav(res))
       .catch(() => undefined)
-  }, [user, content])
+    return () => {
+      active = false
+    }
+  }, [user?.id, contentId])
 
   const handleFavorite = async () => {
     if (!user) return openAuth('login')
-    if (!content) return
+    if (!content || favBusy) return
     setFavBusy(true)
+    setFavError(null)
     try {
       setFav(await toggleFavorite(user.id, 'content', content.id))
+    } catch (err) {
+      setFavError((err as Error).message)
     } finally {
       setFavBusy(false)
     }
@@ -107,12 +121,18 @@ export function LessonDetailPage() {
             variant={fav ? 'sun' : 'secondary'}
             size="sm"
             loading={favBusy}
-            onClick={handleFavorite}
+            onClick={() => void handleFavorite()}
             icon={fav ? <BookmarkCheck className="size-4" /> : <Bookmark className="size-4" />}
           >
             {fav ? 'Kaydedildi' : 'Favorilere Ekle'}
           </Button>
         </div>
+
+        {favError && (
+          <Alert tone="error" className="mt-4">
+            {favError}
+          </Alert>
+        )}
       </header>
 
       <div className="prose-biders mt-8">

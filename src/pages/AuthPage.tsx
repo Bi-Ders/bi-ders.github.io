@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
+import { Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import type { EmailOtpType } from '@supabase/supabase-js'
 import { CheckCircle2, KeyRound, LogIn } from 'lucide-react'
 import { supabase } from '../lib/supabase'
@@ -366,17 +366,27 @@ export function AuthCallbackPage() {
 /** Şifre yenileme bağlantısıyla açılan sayfa: /sifre-yenile */
 export function ResetPasswordPage() {
   usePageMeta('Yeni Şifre Belirle')
-  const { updatePassword, isDemo } = useAuth()
+  const { user, loading, updatePassword, isDemo } = useAuth()
   const [password, setPassword] = useState('')
   const [confirm, setConfirm] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [done, setDone] = useState(false)
 
+  if (loading) {
+    return <PageSpinner label="Oturum doğrulanıyor, lütfen bekleyin…" />
+  }
+
+  if (!user) {
+    return <Navigate to="/giris" replace />
+  }
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault()
     setError(null)
-    if (password.length < 6) return setError('Şifre en az 6 karakter olmalı.')
+    if (password.length < 8 || password.length > 72) {
+      return setError('Şifre 8 ile 72 karakter arasında olmalıdır.')
+    }
     if (password !== confirm) return setError('Şifreler birbiriyle eşleşmiyor.')
     setBusy(true)
     try {
@@ -417,13 +427,33 @@ export function ResetPasswordPage() {
               <label htmlFor="new-pass" className="label">
                 Yeni şifre
               </label>
-              <input id="new-pass" type="password" className="input" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="En az 6 karakter" />
+              <input
+                id="new-pass"
+                type="password"
+                minLength={8}
+                maxLength={72}
+                autoComplete="new-password"
+                className="input"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="8–72 karakter"
+              />
             </div>
             <div>
               <label htmlFor="confirm-pass" className="label">
                 Yeni şifre (tekrar)
               </label>
-              <input id="confirm-pass" type="password" className="input" value={confirm} onChange={(e) => setConfirm(e.target.value)} placeholder="••••••••" />
+              <input
+                id="confirm-pass"
+                type="password"
+                minLength={8}
+                maxLength={72}
+                autoComplete="new-password"
+                className="input"
+                value={confirm}
+                onChange={(e) => setConfirm(e.target.value)}
+                placeholder="••••••••"
+              />
             </div>
             {error && <Alert tone="error">{error}</Alert>}
             <Button type="submit" size="lg" className="w-full" loading={busy} disabled={isDemo}>

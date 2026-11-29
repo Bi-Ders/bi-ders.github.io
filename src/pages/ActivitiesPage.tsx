@@ -19,10 +19,11 @@ import { useAuth } from '../context/AuthContext'
 import { useAsync, useLockBody, usePageMeta } from '../hooks'
 import { createCustomActivity, getCategories, getInteractiveActivities, recordActivityPlay } from '../services/api'
 import { allowedEmbedDomainsText, buildActivitySrcDoc, validateEmbedUrl } from '../lib/embedSandbox'
-import { formatNumber } from '../lib/utils'
+import { formatNumber, sanitizeCardGradient } from '../lib/utils'
 import { Avatar, Badge, CategoryTag, Chip, PageHeader } from '../components/ui/Display'
 import { Button } from '../components/ui/Button'
 import { Alert, EmptyState, ErrorState, GridSkeleton } from '../components/ui/Feedback'
+import { SubjectFilterPopover } from '../components/ui/SubjectFilterPopover'
 import type { ActivityKind, ActivityProvider, InteractiveActivity } from '../types'
 
 const KIND_LABELS: Record<ActivityKind, string> = {
@@ -41,7 +42,7 @@ export function ActivitiesPage() {
     'Oyun & Etkinlikler',
     'Wordwall, H5P ve güvenli HTML5 iframe oynatıcılı eğitsel oyunlar ve interaktif ders etkinlikleri.',
   )
-  const { profile, user, openAuth } = useAuth()
+  const { profile, isStaff } = useAuth()
   const [params, setParams] = useSearchParams()
 
   const kindParam = params.get('tur') ?? ''
@@ -100,16 +101,15 @@ export function ActivitiesPage() {
         }
         description="Eşleştirme, hafıza kartları, kronoloji sıralama, Wordwall, H5P ve güvenli HTML5 etkinlikleriyle eğlenerek pekiştir."
         actions={
-          <Button
-            variant="sun"
-            icon={<Plus className="size-4" aria-hidden />}
-            onClick={() => {
-              if (!user) return openAuth('login')
-              setAddOpen(true)
-            }}
-          >
-            Embed Etkinlik Ekle
-          </Button>
+          isStaff ? (
+            <Button
+              variant="sun"
+              icon={<Plus className="size-4" aria-hidden />}
+              onClick={() => setAddOpen(true)}
+            >
+              Embed Etkinlik Ekle
+            </Button>
+          ) : undefined
         }
       >
         <div className="space-y-4">
@@ -176,16 +176,14 @@ export function ActivitiesPage() {
             </div>
           </div>
 
-          {/* Ders filtresi */}
-          <div className="flex flex-wrap gap-2">
-            <Chip active={!categorySlug} onClick={() => setFilter('ders', '')}>
-              Tüm Dersler
-            </Chip>
-            {(categories.data ?? []).map((c) => (
-              <Chip key={c.id} active={categorySlug === c.slug} onClick={() => setFilter('ders', c.slug)}>
-                {c.name}
-              </Chip>
-            ))}
+          {/* Ders filtresi popover */}
+          <div className="flex flex-wrap items-center gap-2.5">
+            <SubjectFilterPopover
+              categories={categories.data ?? []}
+              loading={categories.loading}
+              value={categorySlug}
+              onChange={(slug) => setFilter('ders', slug)}
+            />
           </div>
         </div>
       </PageHeader>
@@ -212,10 +210,16 @@ export function ActivitiesPage() {
           <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
             {activities.data.items.map((item) => {
               const plays = playCounts[item.id] ?? item.play_count
+              const safeGradient = sanitizeCardGradient(
+                item.gradient,
+                item.kind === 'game'
+                  ? 'from-fuchsia-600 via-purple-600 to-indigo-600'
+                  : 'from-cyan-600 via-blue-600 to-indigo-600',
+              )
               return (
                 <article key={item.id} className="card card-hover flex flex-col overflow-hidden">
                   {/* Gradyan Kapak */}
-                  <div className={`relative flex h-36 flex-col justify-between bg-gradient-to-br ${item.gradient} p-4 text-white`}>
+                  <div className={`relative flex h-36 flex-col justify-between bg-gradient-to-br ${safeGradient} p-4 text-white`}>
                     <div className="flex items-center justify-between gap-2">
                       <span className="inline-flex items-center gap-1 rounded-full bg-white/20 px-2.5 py-0.5 text-xs font-bold backdrop-blur-xs">
                         {item.kind === 'game' ? <Gamepad2 className="size-3.5" aria-hidden /> : <Puzzle className="size-3.5" aria-hidden />}
@@ -280,7 +284,7 @@ export function ActivitiesPage() {
 
       {activeItem && <ActivityEmbedModal activity={activeItem} onClose={() => setActiveItem(null)} />}
 
-      {addOpen && (
+      {isStaff && addOpen && (
         <AddEmbedModal
           categories={categories.data ?? []}
           author={

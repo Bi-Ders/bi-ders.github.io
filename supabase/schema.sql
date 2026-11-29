@@ -33,6 +33,34 @@ create schema if not exists private;
 revoke all on schema private from public;
 grant usage on schema private to authenticated, anon;
 
+-- Tablo CHECK kısıtlarında kullanılmak üzere güvenli URL doğrulayıcı:
+-- Yalnızca NULL, güvenli http(s):// adresleri ve tek '/' ile başlayan kök-bağıl
+-- depolama/varlık yolları kabul edilir (javascript:, data:, blob:, // ve .. reddedilir).
+create or replace function private.is_safe_storage_or_http_url(p_url text)
+returns boolean
+language sql
+immutable
+set search_path = ''
+as $$
+  select p_url is null
+      or (
+        char_length(p_url) between 1 and 2048
+        and p_url = btrim(p_url)
+        and p_url !~ '[[:cntrl:][:space:]<>''"\\]'
+        and (
+          p_url ~* '^https?://[a-z0-9][a-z0-9.-]*(:[0-9]{1,5})?([/?#].*)?$'
+          or (
+            p_url ~ '^/[a-zA-Z0-9._/-]+$'
+            and p_url not like '//%'
+            and p_url not like '%..%'
+          )
+        )
+      );
+$$;
+
+revoke all on function private.is_safe_storage_or_http_url(text) from public;
+grant execute on function private.is_safe_storage_or_http_url(text) to anon, authenticated, service_role;
+
 
 -- ---------------------------------------------------------------------
 -- 2. ENUM BENZERİ TİPLER
@@ -73,18 +101,19 @@ exception when duplicate_object then null; end $$;
 
 -- 3.1 PROFILES — auth.users ile birebir ilişkili kullanıcı profili
 create table if not exists public.profiles (
-  id           uuid primary key references auth.users (id) on delete cascade,
-  full_name    text check (char_length(full_name) <= 120),
-  username     text unique check (username ~ '^[a-z0-9_\.]{3,30}$'),
-  avatar_url   text,
-  bio          text check (char_length(bio) <= 500),
-  school       text check (char_length(school) <= 160),
-  grade        text check (char_length(grade) <= 40),
-  role         public.user_role not null default 'student',
-  created_at   timestamptz not null default now(),
-  updated_at   timestamptz not null default now()
+  id                uuid primary key references auth.users (id) on delete cascade,
+  full_name         text check (char_length(full_name) <= 120),
+  username          text unique check (username ~ '^[a-z0-9_\.]{3,30}$'),
+  avatar_url        text constraint profiles_avatar_url_safe_chk check (private.is_safe_storage_or_http_url(avatar_url)),
+  bio               text check (char_length(bio) <= 500),
+  school            text check (char_length(school) <= 160),
+  grade             text check (char_length(grade) <= 40),
+  role              public.user_role not null default 'student',
+  requested_teacher boolean not null default false,
+  created_at        timestamptz not null default now(),
+  updated_at        timestamptz not null default now()
 );
-comment on table public.profiles is 'Kullanıcı profilleri. role: student (varsayılan), teacher, admin.';
+comment on table public.profiles is 'Kullanıcı profilleri. role: student (varsayılan), teacher, admin; requested_teacher: öğretmenlik başvurusu.';
 
 -- 3.2 CATEGORIES — dersler / konular (Ortaokul müfredatı: Türkçe, Matematik, Fen Bilimleri, ...)
 create table if not exists public.categories (
@@ -110,9 +139,9 @@ create table if not exists public.contents (
   type          public.content_type   not null default 'lesson',
   status        public.content_status not null default 'draft',
   grade         text,                     -- örn: '5. Sınıf', '6. Sınıf', '7. Sınıf', '8. Sınıf / LGS'
-  cover_url     text,
-  file_url      text,
-  video_url     text,
+  cover_url     text constraint contents_cover_url_safe_chk check (private.is_safe_storage_or_http_url(cover_url)),
+  file_url      text constraint contents_file_url_safe_chk  check (private.is_safe_storage_or_http_url(file_url)),
+  video_url     text constraint contents_video_url_safe_chk check (private.is_safe_storage_or_http_url(video_url)),
   tags          text[] not null default '{}',
   view_count    int not null default 0 check (view_count >= 0),
   published_at  timestamptz,
@@ -142,8 +171,11 @@ create table if not exists public.forum_topics (
   is_locked        boolean not null default false,  -- yalnızca öğretmen/admin
   is_hidden        boolean not null default false,  -- moderasyon, yalnızca öğretmen/admin
   is_solved        boolean not null default false,
+  deletion_requested_at timestamptz,               -- öğretmen silme talebi (yönetici onayı bekler)
+  deletion_requested_by uuid,
   reply_count      int not null default 0 check (reply_count >= 0),
   view_count       int not null default 0 check (view_count >= 0),
+  like_count       int not null default 0 check (like_count >= 0),
   last_activity_at timestamptz not null default now(),
   created_at       timestamptz not null default now(),
   updated_at       timestamptz not null default now()
@@ -161,12 +193,26 @@ create table if not exists public.forum_replies (
   body        text not null check (char_length(body) between 2 and 10000),
   is_accepted boolean not null default false,       -- konu sahibi veya öğretmen/admin
   is_hidden   boolean not null default false,       -- moderasyon
+  deletion_requested_at timestamptz,                -- öğretmen silme talebi (yönetici onayı bekler)
+  deletion_requested_by uuid,
+  like_count  int not null default 0 check (like_count >= 0),
   created_at  timestamptz not null default now(),
   updated_at  timestamptz not null default now()
 );
 create index if not exists forum_replies_topic_idx          on public.forum_replies (topic_id, created_at);
 create index if not exists forum_replies_author_idx         on public.forum_replies (author_id);
 create index if not exists forum_replies_topic_accepted_idx on public.forum_replies (topic_id) where is_accepted;
+
+-- 3.5b FORUM_LIKES — forum konu ve cevap beğenileri (yalnızca toggle_forum_like() RPC ile yazılır)
+create table if not exists public.forum_likes (
+  id          uuid primary key default gen_random_uuid(),
+  user_id     uuid not null references public.profiles (id) on delete cascade,
+  target_type text not null check (target_type in ('topic', 'reply')),
+  target_id   uuid not null,
+  created_at  timestamptz not null default now(),
+  unique (user_id, target_type, target_id)
+);
+create index if not exists forum_likes_target_idx on public.forum_likes (target_type, target_id);
 
 -- 3.6 QUIZZES — testler
 create table if not exists public.quizzes (
@@ -192,7 +238,7 @@ create table if not exists public.quiz_questions (
   id         uuid primary key default gen_random_uuid(),
   quiz_id    uuid not null references public.quizzes (id) on delete cascade,
   question   text not null check (char_length(question) between 3 and 4000),
-  image_url  text,
+  image_url  text constraint quiz_questions_image_url_safe_chk check (private.is_safe_storage_or_http_url(image_url)),
   options    jsonb not null check (jsonb_typeof(options) = 'array' and jsonb_array_length(options) between 2 and 6),
   sort_order int not null default 0,
   created_at timestamptz not null default now()
@@ -214,7 +260,7 @@ create table if not exists public.quiz_results (
   user_id          uuid not null references public.profiles (id) on delete cascade,
   score            int not null check (score >= 0),
   total            int not null check (total >= 0),
-  answers          jsonb not null default '{}'::jsonb,
+  answers          jsonb not null default '{}'::jsonb constraint quiz_results_answers_size_chk check (jsonb_typeof(answers) = 'object' and octet_length(answers::text) <= 8192),
   duration_seconds int check (duration_seconds >= 0),
   created_at       timestamptz not null default now()
 );
@@ -232,9 +278,9 @@ create table if not exists public.books (
   isbn           text check (isbn ~ '^[0-9Xx-]{10,17}$'),
   description    text check (char_length(description) <= 3000),
   grade          text,
-  cover_url      text,                -- Cloudflare R2 CDN URL (https://cdn.biders.org/...)
-  file_url       text,                -- Cloudflare R2 CDN URL (https://cdn.biders.org/...)
-  external_url   text,
+  cover_url      text constraint books_cover_url_safe_chk    check (private.is_safe_storage_or_http_url(cover_url)),    -- Cloudflare R2 CDN URL (https://cdn.biders.org/...)
+  file_url       text constraint books_file_url_safe_chk     check (private.is_safe_storage_or_http_url(file_url)),     -- Cloudflare R2 CDN URL (https://cdn.biders.org/...)
+  external_url   text constraint books_external_url_safe_chk check (private.is_safe_storage_or_http_url(external_url)),
   page_count     int check (page_count > 0),
   published_year int check (published_year between 1800 and 2100),
   is_published   boolean not null default true,
@@ -256,6 +302,7 @@ create table if not exists public.favorites (
   unique (user_id, item_type, item_id)
 );
 create index if not exists favorites_user_idx on public.favorites (user_id, created_at desc);
+create index if not exists favorites_item_idx on public.favorites (item_type, item_id);
 
 -- 3.12 CONTACT_MESSAGES — iletişim formu
 create table if not exists public.contact_messages (
@@ -268,8 +315,10 @@ create table if not exists public.contact_messages (
   status     public.message_status not null default 'new',
   created_at timestamptz not null default now()
 );
-create index if not exists contact_messages_status_idx on public.contact_messages (status, created_at desc);
-create index if not exists contact_messages_user_idx   on public.contact_messages (user_id);
+create index if not exists contact_messages_status_idx        on public.contact_messages (status, created_at desc);
+create index if not exists contact_messages_user_idx          on public.contact_messages (user_id);
+create index if not exists contact_messages_created_idx       on public.contact_messages (created_at desc);
+create index if not exists contact_messages_email_created_idx on public.contact_messages (lower(email), created_at desc);
 
 -- 3.13 REPORTS — uygunsuz içerik şikâyetleri (moderasyon)
 create table if not exists public.reports (
@@ -286,6 +335,84 @@ create table if not exists public.reports (
 create index if not exists reports_status_idx      on public.reports (status, created_at desc);
 create index if not exists reports_reporter_idx    on public.reports (reporter_id);
 create index if not exists reports_resolved_by_idx on public.reports (resolved_by);
+
+-- 3.14 MEVCUT VERİTABANLARI İÇİN İDEMPOTENT SÜTUN, URL VE JSONB KISIT EŞİTLEMESİ
+alter table public.profiles add column if not exists requested_teacher boolean not null default false;
+create index if not exists profiles_requested_teacher_idx on public.profiles (created_at desc) where requested_teacher and role = 'student';
+
+alter table public.forum_topics  add column if not exists deletion_requested_at timestamptz;
+alter table public.forum_topics  add column if not exists deletion_requested_by uuid;
+alter table public.forum_topics  add column if not exists like_count int not null default 0;
+alter table public.forum_replies add column if not exists deletion_requested_at timestamptz;
+alter table public.forum_replies add column if not exists deletion_requested_by uuid;
+alter table public.forum_replies add column if not exists like_count int not null default 0;
+create index if not exists forum_topics_pending_deletion_idx  on public.forum_topics  (deletion_requested_at desc) where deletion_requested_at is not null;
+create index if not exists forum_replies_pending_deletion_idx on public.forum_replies (deletion_requested_at desc) where deletion_requested_at is not null;
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'forum_topics_like_count_nonneg_chk'
+       and conrelid = 'public.forum_topics'::regclass
+  ) then
+    alter table public.forum_topics
+      add constraint forum_topics_like_count_nonneg_chk check (like_count >= 0);
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'forum_replies_like_count_nonneg_chk'
+       and conrelid = 'public.forum_replies'::regclass
+  ) then
+    alter table public.forum_replies
+      add constraint forum_replies_like_count_nonneg_chk check (like_count >= 0);
+  end if;
+end $$;
+
+update public.profiles       set avatar_url   = null where avatar_url   is not null and not private.is_safe_storage_or_http_url(avatar_url);
+update public.contents       set cover_url    = null where cover_url    is not null and not private.is_safe_storage_or_http_url(cover_url);
+update public.contents       set file_url     = null where file_url     is not null and not private.is_safe_storage_or_http_url(file_url);
+update public.contents       set video_url    = null where video_url    is not null and not private.is_safe_storage_or_http_url(video_url);
+update public.quiz_questions set image_url    = null where image_url    is not null and not private.is_safe_storage_or_http_url(image_url);
+update public.books          set cover_url    = null where cover_url    is not null and not private.is_safe_storage_or_http_url(cover_url);
+update public.books          set file_url     = null where file_url     is not null and not private.is_safe_storage_or_http_url(file_url);
+update public.books          set external_url = null where external_url is not null and not private.is_safe_storage_or_http_url(external_url);
+
+alter table public.profiles drop constraint if exists profiles_avatar_url_safe_chk;
+alter table public.profiles add constraint profiles_avatar_url_safe_chk
+  check (private.is_safe_storage_or_http_url(avatar_url));
+
+alter table public.contents drop constraint if exists contents_cover_url_safe_chk;
+alter table public.contents add constraint contents_cover_url_safe_chk
+  check (private.is_safe_storage_or_http_url(cover_url));
+
+alter table public.contents drop constraint if exists contents_file_url_safe_chk;
+alter table public.contents add constraint contents_file_url_safe_chk
+  check (private.is_safe_storage_or_http_url(file_url));
+
+alter table public.contents drop constraint if exists contents_video_url_safe_chk;
+alter table public.contents add constraint contents_video_url_safe_chk
+  check (private.is_safe_storage_or_http_url(video_url));
+
+alter table public.quiz_questions drop constraint if exists quiz_questions_image_url_safe_chk;
+alter table public.quiz_questions add constraint quiz_questions_image_url_safe_chk
+  check (private.is_safe_storage_or_http_url(image_url));
+
+alter table public.books drop constraint if exists books_cover_url_safe_chk;
+alter table public.books add constraint books_cover_url_safe_chk
+  check (private.is_safe_storage_or_http_url(cover_url));
+
+alter table public.books drop constraint if exists books_file_url_safe_chk;
+alter table public.books add constraint books_file_url_safe_chk
+  check (private.is_safe_storage_or_http_url(file_url));
+
+alter table public.books drop constraint if exists books_external_url_safe_chk;
+alter table public.books add constraint books_external_url_safe_chk
+  check (private.is_safe_storage_or_http_url(external_url));
+
+alter table public.quiz_results drop constraint if exists quiz_results_answers_size_chk;
+alter table public.quiz_results add constraint quiz_results_answers_size_chk
+  check (jsonb_typeof(answers) = 'object' and octet_length(answers::text) <= 8192);
 
 
 -- ---------------------------------------------------------------------
@@ -364,6 +491,7 @@ grant execute on function private.is_service_context() to authenticated, anon;
 -- ---------------------------------------------------------------------
 
 -- 5.1 Yeni kullanıcı kaydında otomatik profil oluşturma.
+--     Google OAuth meta verisinden full_name/name ve avatar_url/picture otomatik çekilir.
 --     ROL ASLA kullanıcı meta verisinden alınmaz; her zaman 'student'.
 create or replace function private.handle_new_user()
 returns trigger
@@ -371,15 +499,39 @@ language plpgsql
 security definer
 set search_path = ''
 as $$
+declare
+  v_name   text;
+  v_avatar text;
 begin
+  v_name := left(
+    btrim(
+      coalesce(
+        nullif(btrim(new.raw_user_meta_data ->> 'full_name'), ''),
+        nullif(btrim(new.raw_user_meta_data ->> 'name'), ''),
+        split_part(new.email, '@', 1)
+      )
+    ),
+    120
+  );
+  v_avatar := coalesce(
+    nullif(btrim(new.raw_user_meta_data ->> 'avatar_url'), ''),
+    nullif(btrim(new.raw_user_meta_data ->> 'picture'), '')
+  );
+
   insert into public.profiles (id, full_name, avatar_url, role)
   values (
     new.id,
-    coalesce(new.raw_user_meta_data ->> 'full_name', new.raw_user_meta_data ->> 'name', split_part(new.email, '@', 1)),
-    new.raw_user_meta_data ->> 'avatar_url',
+    nullif(v_name, ''),
+    case
+      when private.is_safe_storage_or_http_url(v_avatar)
+      then v_avatar
+      else null
+    end,
     'student'
   )
-  on conflict (id) do nothing;
+  on conflict (id) do update
+    set full_name  = coalesce(nullif(btrim(public.profiles.full_name), ''), excluded.full_name),
+        avatar_url = coalesce(nullif(btrim(public.profiles.avatar_url), ''), excluded.avatar_url);
   return new;
 end;
 $$;
@@ -409,6 +561,9 @@ begin
         and not private.is_service_context() then
     raise exception 'Rol değiştirme yetkiniz yok.' using errcode = '42501';
   end if;
+  if new.role in ('teacher', 'admin') then
+    new.requested_teacher := false;
+  end if;
   return new;
 end;
 $$;
@@ -418,7 +573,7 @@ create trigger profiles_protect_role
   before insert or update on public.profiles
   for each row execute function private.protect_profile_role();
 
--- 5.3 Forum moderasyon alanlarını koruma (pin/kilit/gizle yalnızca personel)
+-- 5.3 Forum moderasyon alanlarını koruma (pin/kilit/gizle/sayaç/zaman damgaları)
 -- Bilinçli olarak SECURITY INVOKER: current_user çağıran rolü (authenticated) göstermeli.
 create or replace function private.protect_forum_topic_fields()
 returns trigger
@@ -427,27 +582,56 @@ security invoker
 set search_path = ''
 as $$
 begin
-  if private.is_staff() or private.is_service_context() then
+  if private.is_service_context() then
     return new;
   end if;
 
   if tg_op = 'INSERT' then
-    new.is_pinned := false;
-    new.is_locked := false;
-    new.is_hidden := false;
-    new.reply_count := 0;
-    new.view_count := 0;
+    new.created_at := now();
     new.last_activity_at := now();
-  else
-    if new.is_pinned   is distinct from old.is_pinned
-       or new.is_locked is distinct from old.is_locked
-       or new.is_hidden is distinct from old.is_hidden
-       or new.reply_count is distinct from old.reply_count
-       or new.view_count  is distinct from old.view_count
-       or new.author_id   is distinct from old.author_id then
-      raise exception 'Bu alanları değiştirme yetkiniz yok.' using errcode = '42501';
+    new.deletion_requested_at := null;
+    new.deletion_requested_by := null;
+    new.like_count := 0;
+    if not private.is_staff() then
+      new.is_pinned := false;
+      new.is_locked := false;
+      new.is_hidden := false;
+      new.reply_count := 0;
+      new.view_count := 0;
     end if;
+    return new;
   end if;
+
+  if new.created_at is distinct from old.created_at
+     or new.like_count is distinct from old.like_count then
+    raise exception 'Bu alanları değiştirme yetkiniz yok.' using errcode = '42501';
+  end if;
+
+  if private.is_admin() then
+    return new;
+  end if;
+
+  if old.deletion_requested_at is not null
+     or new.deletion_requested_at is distinct from old.deletion_requested_at
+     or new.deletion_requested_by is distinct from old.deletion_requested_by then
+    raise exception 'Silinme onayı bekleyen içeriği yalnızca yönetici değiştirebilir.' using errcode = '42501';
+  end if;
+
+  if private.is_staff() then
+    return new;
+  end if;
+
+  if new.is_pinned          is distinct from old.is_pinned
+     or new.is_locked       is distinct from old.is_locked
+     or new.is_hidden       is distinct from old.is_hidden
+     or new.reply_count     is distinct from old.reply_count
+     or new.view_count      is distinct from old.view_count
+     or new.author_id       is distinct from old.author_id
+     or new.last_activity_at is distinct from old.last_activity_at
+     or new.created_at      is distinct from old.created_at then
+    raise exception 'Bu alanları değiştirme yetkiniz yok.' using errcode = '42501';
+  end if;
+
   return new;
 end;
 $$;
@@ -468,7 +652,30 @@ as $$
 declare
   topic_owner uuid;
 begin
-  if private.is_staff() or private.is_service_context() then
+  if private.is_service_context() then
+    return new;
+  end if;
+
+  if tg_op = 'INSERT' then
+    new.like_count := 0;
+  elsif new.like_count is distinct from old.like_count then
+    raise exception 'Bu alanları değiştirme yetkiniz yok.' using errcode = '42501';
+  end if;
+
+  if private.is_admin() then
+    return new;
+  end if;
+
+  if tg_op = 'INSERT' then
+    new.deletion_requested_at := null;
+    new.deletion_requested_by := null;
+  elsif old.deletion_requested_at is not null
+     or new.deletion_requested_at is distinct from old.deletion_requested_at
+     or new.deletion_requested_by is distinct from old.deletion_requested_by then
+    raise exception 'Silinme onayı bekleyen içeriği yalnızca yönetici değiştirebilir.' using errcode = '42501';
+  end if;
+
+  if private.is_staff() then
     return new;
   end if;
 
@@ -512,7 +719,7 @@ begin
        set reply_count = reply_count + 1,
            last_activity_at = now()
      where id = new.topic_id;
-  elsif tg_op = 'DELETE' then
+  elsif tg_op = 'DELETE' and old.deletion_requested_at is null then
     update public.forum_topics
        set reply_count = greatest(reply_count - 1, 0)
      where id = old.topic_id;
@@ -541,7 +748,7 @@ begin
   update public.forum_topics t
      set is_solved = exists (
            select 1 from public.forum_replies r
-            where r.topic_id = t.id and r.is_accepted
+            where r.topic_id = t.id and r.is_accepted and r.deletion_requested_at is null
          )
    where t.id = v_topic_id;
   return null;
@@ -555,7 +762,124 @@ create trigger forum_replies_solved
   after update of is_accepted or delete on public.forum_replies
   for each row execute function private.sync_topic_solved();
 
--- 5.7 İçerik yayınlanınca published_at doldur
+-- 5.6b Forum beğeni sayacını atomik eşitleme ve silinen konu/yorum beğenilerini temizleme
+create or replace function private.sync_forum_like_count()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_type text := coalesce(new.target_type, old.target_type);
+  v_id   uuid := coalesce(new.target_id, old.target_id);
+  v_cnt  int;
+begin
+  select count(*)::int
+    into v_cnt
+    from public.forum_likes
+   where target_type = v_type
+     and target_id = v_id;
+
+  if v_type = 'topic' then
+    update public.forum_topics set like_count = v_cnt where id = v_id;
+  elsif v_type = 'reply' then
+    update public.forum_replies set like_count = v_cnt where id = v_id;
+  end if;
+  return null;
+end;
+$$;
+
+revoke all on function private.sync_forum_like_count() from public, anon, authenticated;
+
+drop trigger if exists forum_likes_sync_count on public.forum_likes;
+create trigger forum_likes_sync_count
+  after insert or delete on public.forum_likes
+  for each row execute function private.sync_forum_like_count();
+
+create or replace function private.cleanup_forum_topic_refs()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  delete from public.forum_likes where target_type = 'topic' and target_id = old.id;
+  delete from public.favorites   where item_type = 'forum_topic' and item_id = old.id;
+  return null;
+end;
+$$;
+
+revoke all on function private.cleanup_forum_topic_refs() from public, anon, authenticated;
+
+drop trigger if exists forum_topics_cleanup_refs on public.forum_topics;
+create trigger forum_topics_cleanup_refs
+  after delete on public.forum_topics
+  for each row execute function private.cleanup_forum_topic_refs();
+
+create or replace function private.cleanup_forum_reply_refs()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  delete from public.forum_likes where target_type = 'reply' and target_id = old.id;
+  return null;
+end;
+$$;
+
+revoke all on function private.cleanup_forum_reply_refs() from public, anon, authenticated;
+
+drop trigger if exists forum_replies_cleanup_refs on public.forum_replies;
+create trigger forum_replies_cleanup_refs
+  after delete on public.forum_replies
+  for each row execute function private.cleanup_forum_reply_refs();
+
+-- 5.7 İçerik alanlarını koruma (view_count, created_at, author_id, published_at manipülasyonu engeli)
+-- Bilinçli olarak SECURITY INVOKER: increment_view (SECURITY DEFINER) çağrılarında is_service_context() true döner.
+create or replace function private.protect_content_fields()
+returns trigger
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+begin
+  if private.is_service_context() then
+    return new;
+  end if;
+
+  if tg_op = 'INSERT' then
+    new.view_count := 0;
+    new.created_at := now();
+    if not private.is_admin() then
+      new.author_id := (select auth.uid());
+      new.published_at := null;
+    end if;
+    return new;
+  end if;
+
+  if new.view_count is distinct from old.view_count
+     or new.created_at is distinct from old.created_at then
+    raise exception 'Bu alanları değiştirme yetkiniz yok.' using errcode = '42501';
+  end if;
+
+  if not private.is_admin() then
+    if new.author_id is distinct from old.author_id
+       or new.published_at is distinct from old.published_at then
+      raise exception 'Bu alanları değiştirme yetkiniz yok.' using errcode = '42501';
+    end if;
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists contents_protect on public.contents;
+create trigger contents_protect
+  before insert or update on public.contents
+  for each row execute function private.protect_content_fields();
+
+-- 5.7b İçerik yayınlanınca published_at doldur (alfabetik olarak contents_protect sonrasında çalışır)
 create or replace function private.set_published_at()
 returns trigger
 language plpgsql
@@ -586,6 +910,72 @@ begin
   end loop;
 end $$;
 
+-- 5.9 İletişim formu (contact_messages) dakikalık hız sınırı tetikleyicisi
+create or replace function private.enforce_contact_message_rate_limit()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_uid          uuid := coalesce(new.user_id, (select auth.uid()));
+  v_email        text := lower(btrim(new.email));
+  v_user_count   int  := 0;
+  v_email_count  int  := 0;
+  v_global_count int  := 0;
+begin
+  if private.is_service_context() then
+    return new;
+  end if;
+
+  -- Geçmiş zaman damgası gönderilerek hız sınırının aşılmasını önle
+  new.created_at := now();
+
+  if v_uid is not null then
+    select count(*)
+      into v_user_count
+      from public.contact_messages
+     where user_id = v_uid
+       and created_at > now() - interval '1 minute';
+
+    if v_user_count >= 3 then
+      raise exception 'Çok sık mesaj gönderiyorsunuz. Lütfen bir dakika bekleyip tekrar deneyin.'
+        using errcode = 'P0001';
+    end if;
+  end if;
+
+  select count(*)
+    into v_email_count
+    from public.contact_messages
+   where lower(email) = v_email
+     and created_at > now() - interval '1 minute';
+
+  if v_email_count >= 2 then
+    raise exception 'Bu e-posta adresiyle çok sık mesaj gönderildi. Lütfen bir dakika bekleyip tekrar deneyin.'
+      using errcode = 'P0001';
+  end if;
+
+  select count(*)
+    into v_global_count
+    from public.contact_messages
+   where created_at > now() - interval '1 minute';
+
+  if v_global_count >= 20 then
+    raise exception 'İletişim formu şu anda yoğun. Lütfen bir dakika bekleyip tekrar deneyin.'
+      using errcode = 'P0001';
+  end if;
+
+  return new;
+end;
+$$;
+
+revoke all on function private.enforce_contact_message_rate_limit() from public, anon, authenticated;
+
+drop trigger if exists contact_messages_rate_limit on public.contact_messages;
+create trigger contact_messages_rate_limit
+  before insert on public.contact_messages
+  for each row execute function private.enforce_contact_message_rate_limit();
+
 
 -- ---------------------------------------------------------------------
 -- 6. RPC FONKSİYONLARI
@@ -593,6 +983,8 @@ end $$;
 
 -- 6.1 Test gönderme ve sunucu tarafında puanlama.
 --     p_answers: {"<question_id>": <secilen_sik_indeksi>, ...}
+--     Güvenlik: 8192 bayt JSONB sınırı, dakikalık hız sınırı ve yalnızca
+--     bu sınava ait geçerli soru ID'lerinin kaydedilmesi kuralı uygulanır.
 --     Dönüş: puan, toplam ve soru bazında doğru cevap + açıklama.
 create or replace function public.submit_quiz(
   p_quiz_id uuid,
@@ -605,42 +997,83 @@ security definer
 set search_path = ''
 as $$
 declare
-  v_user    uuid := (select auth.uid());
-  v_score   int  := 0;
-  v_total   int  := 0;
-  v_details jsonb := '[]'::jsonb;
-  v_result  uuid;
-  q         record;
-  v_choice  int;
+  v_user          uuid  := (select auth.uid());
+  v_score         int   := 0;
+  v_total         int   := 0;
+  v_recent_count  int   := 0;
+  v_clean_answers jsonb := '{}'::jsonb;
+  v_details       jsonb := '[]'::jsonb;
+  v_duration      int;
+  v_result        uuid;
+  q               record;
+  v_raw_val       jsonb;
+  v_raw_text      text;
+  v_choice        int;
 begin
   if v_user is null then
     raise exception 'Test göndermek için giriş yapmalısınız.' using errcode = '42501';
+  end if;
+
+  if p_answers is null or jsonb_typeof(p_answers) <> 'object' then
+    raise exception 'Geçersiz cevap biçimi.' using errcode = '22023';
+  end if;
+
+  if octet_length(p_answers::text) > 8192 or pg_column_size(p_answers) > 8192 then
+    raise exception 'Cevap verisi izin verilen boyut sınırını (8192 bayt) aşıyor.' using errcode = '22023';
+  end if;
+
+  select count(*)
+    into v_recent_count
+    from public.quiz_results
+   where user_id = v_user
+     and created_at > now() - interval '1 minute';
+
+  if v_recent_count >= 5 then
+    raise exception 'Çok sık test gönderimi yapıyorsunuz. Lütfen bir dakika bekleyip tekrar deneyin.'
+      using errcode = 'P0001';
   end if;
 
   if not exists (select 1 from public.quizzes where id = p_quiz_id and is_published) then
     raise exception 'Test bulunamadı.' using errcode = 'P0002';
   end if;
 
-  if jsonb_typeof(p_answers) <> 'object' then
-    raise exception 'Geçersiz cevap biçimi.' using errcode = '22023';
-  end if;
+  v_duration := case
+                  when p_duration_seconds is not null and p_duration_seconds >= 0
+                  then least(p_duration_seconds, 86400)
+                  else null
+                end;
 
   for q in
-    select qq.id, k.correct_option, k.explanation
+    select qq.id, qq.options, k.correct_option, k.explanation
       from public.quiz_questions qq
       join public.quiz_answer_keys k on k.question_id = qq.id
      where qq.quiz_id = p_quiz_id
      order by qq.sort_order, qq.created_at
   loop
     v_total := v_total + 1;
-    v_choice := case
-                  when jsonb_typeof(p_answers -> q.id::text) = 'number'
-                  then (p_answers ->> q.id::text)::int
-                  else null
-                end;
+    v_choice := null;
+
+    if p_answers ? q.id::text then
+      v_raw_val := p_answers -> q.id::text;
+      if jsonb_typeof(v_raw_val) = 'number' then
+        v_raw_text := p_answers ->> q.id::text;
+        if v_raw_text ~ '^[0-9]{1,2}$' then
+          v_choice := v_raw_text::int;
+          if v_choice < 0 or v_choice >= jsonb_array_length(q.options) then
+            v_choice := null;
+          end if;
+        end if;
+      end if;
+    end if;
+
+    if v_choice is not null then
+      v_clean_answers := v_clean_answers || jsonb_build_object(q.id::text, v_choice);
+    end if;
+
     if v_choice is not null and v_choice = q.correct_option then
       v_score := v_score + 1;
     end if;
+
     v_details := v_details || jsonb_build_object(
       'question_id',    q.id,
       'selected',       v_choice,
@@ -651,7 +1084,7 @@ begin
   end loop;
 
   insert into public.quiz_results (quiz_id, user_id, score, total, answers, duration_seconds)
-  values (p_quiz_id, v_user, v_score, v_total, p_answers, p_duration_seconds)
+  values (p_quiz_id, v_user, v_score, v_total, v_clean_answers, v_duration)
   returning id into v_result;
 
   return jsonb_build_object(
@@ -688,6 +1121,198 @@ $$;
 revoke all on function public.increment_view(text, uuid) from public;
 grant execute on function public.increment_view(text, uuid) to anon, authenticated;
 
+-- 6.3 Öğretmen/yönetici: içeriği gizler ve "silinme bekliyor" olarak işaretler
+create or replace function public.request_forum_deletion(p_item_type text, p_item_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_uid   uuid := (select auth.uid());
+  v_topic uuid;
+begin
+  if v_uid is null or not private.is_staff() then
+    raise exception 'Bu işlem için öğretmen yetkisi gerekir.' using errcode = '42501';
+  end if;
+
+  if p_item_type = 'topic' then
+    update public.forum_topics
+       set deletion_requested_at = now(),
+           deletion_requested_by = v_uid,
+           is_hidden = true
+     where id = p_item_id
+       and deletion_requested_at is null;
+    if not found then
+      raise exception 'Konu bulunamadı veya zaten silinme onayı bekliyor.' using errcode = 'P0002';
+    end if;
+
+  elsif p_item_type = 'reply' then
+    update public.forum_replies
+       set deletion_requested_at = now(),
+           deletion_requested_by = v_uid,
+           is_hidden = true
+     where id = p_item_id
+       and deletion_requested_at is null
+    returning topic_id into v_topic;
+    if v_topic is null then
+      raise exception 'Yorum bulunamadı veya zaten silinme onayı bekliyor.' using errcode = 'P0002';
+    end if;
+    update public.forum_topics t
+       set reply_count = greatest(t.reply_count - 1, 0),
+           is_solved = exists (
+             select 1 from public.forum_replies r
+              where r.topic_id = t.id and r.is_accepted and r.deletion_requested_at is null
+           )
+     where t.id = v_topic;
+
+  else
+    raise exception 'Geçersiz içerik türü.' using errcode = '22023';
+  end if;
+end;
+$$;
+
+revoke all on function public.request_forum_deletion(text, uuid) from public, anon;
+grant execute on function public.request_forum_deletion(text, uuid) to authenticated;
+
+-- 6.4 Yönetici: silinme talebini iptal eder, içeriği tekrar görünür yapar
+create or replace function public.restore_forum_item(p_item_type text, p_item_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_topic uuid;
+begin
+  if not private.is_admin() then
+    raise exception 'Bu işlem yalnızca yöneticiye açıktır.' using errcode = '42501';
+  end if;
+
+  if p_item_type = 'topic' then
+    update public.forum_topics
+       set deletion_requested_at = null,
+           deletion_requested_by = null,
+           is_hidden = false
+     where id = p_item_id
+       and deletion_requested_at is not null;
+    if not found then
+      raise exception 'Silinme bekleyen konu bulunamadı.' using errcode = 'P0002';
+    end if;
+
+  elsif p_item_type = 'reply' then
+    update public.forum_replies
+       set deletion_requested_at = null,
+           deletion_requested_by = null,
+           is_hidden = false
+     where id = p_item_id
+       and deletion_requested_at is not null
+    returning topic_id into v_topic;
+    if v_topic is null then
+      raise exception 'Silinme bekleyen yorum bulunamadı.' using errcode = 'P0002';
+    end if;
+    update public.forum_topics t
+       set reply_count = t.reply_count + 1,
+           is_solved = exists (
+             select 1 from public.forum_replies r
+              where r.topic_id = t.id and r.is_accepted and r.deletion_requested_at is null
+           )
+     where t.id = v_topic;
+
+  else
+    raise exception 'Geçersiz içerik türü.' using errcode = '22023';
+  end if;
+end;
+$$;
+
+revoke all on function public.restore_forum_item(text, uuid) from public, anon;
+grant execute on function public.restore_forum_item(text, uuid) to authenticated;
+
+-- 6.5 Forum konu veya yorum beğenisini atomik olarak ekler/kaldırır ve güncel sayacı döner
+create or replace function public.toggle_forum_like(p_target_type text, p_target_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_uid   uuid := (select auth.uid());
+  v_liked boolean;
+  v_count int;
+begin
+  if v_uid is null then
+    raise exception 'Beğenmek için giriş yapmalısınız.' using errcode = '42501';
+  end if;
+
+  if p_target_id is null or p_target_type not in ('topic', 'reply') then
+    raise exception 'Geçersiz beğeni hedefi.' using errcode = '22023';
+  end if;
+
+  if p_target_type = 'topic' then
+    perform 1
+       from public.forum_topics t
+      where t.id = p_target_id
+        and (
+          private.is_admin()
+          or (
+            t.deletion_requested_at is null
+            and (not t.is_hidden or t.author_id = v_uid or private.is_staff())
+          )
+        )
+        for update;
+    if not found then
+      raise exception 'Konu bulunamadı.' using errcode = 'P0002';
+    end if;
+  else
+    perform 1
+       from public.forum_replies r
+       join public.forum_topics t on t.id = r.topic_id
+      where r.id = p_target_id
+        and (
+          private.is_admin()
+          or (
+            r.deletion_requested_at is null
+            and t.deletion_requested_at is null
+            and (not r.is_hidden or r.author_id = v_uid or private.is_staff())
+            and (not t.is_hidden or t.author_id = v_uid or private.is_staff())
+          )
+        )
+        for update of r;
+    if not found then
+      raise exception 'Yorum bulunamadı.' using errcode = 'P0002';
+    end if;
+  end if;
+
+  delete from public.forum_likes
+   where user_id = v_uid
+     and target_type = p_target_type
+     and target_id = p_target_id;
+
+  if found then
+    v_liked := false;
+  else
+    insert into public.forum_likes (user_id, target_type, target_id)
+    values (v_uid, p_target_type, p_target_id)
+    on conflict (user_id, target_type, target_id) do nothing;
+    v_liked := true;
+  end if;
+
+  if p_target_type = 'topic' then
+    select like_count into v_count from public.forum_topics where id = p_target_id;
+  else
+    select like_count into v_count from public.forum_replies where id = p_target_id;
+  end if;
+
+  return jsonb_build_object(
+    'liked',      v_liked,
+    'like_count', coalesce(v_count, 0)
+  );
+end;
+$$;
+
+revoke all on function public.toggle_forum_like(text, uuid) from public, anon;
+grant execute on function public.toggle_forum_like(text, uuid) to authenticated;
+
 
 -- ---------------------------------------------------------------------
 -- 7. ROW LEVEL SECURITY
@@ -697,6 +1322,7 @@ alter table public.categories        enable row level security;
 alter table public.contents          enable row level security;
 alter table public.forum_topics      enable row level security;
 alter table public.forum_replies     enable row level security;
+alter table public.forum_likes       enable row level security;
 alter table public.quizzes           enable row level security;
 alter table public.quiz_questions    enable row level security;
 alter table public.quiz_answer_keys  enable row level security;
@@ -707,6 +1333,12 @@ alter table public.contact_messages  enable row level security;
 alter table public.reports           enable row level security;
 
 -- 7.1 PROFILES
+-- KVKK Koruması: anon rolü public.profiles tablosundan yalnızca (id, full_name, avatar_url, role)
+-- sütunlarını okuyabilir; school, grade, bio, username ve zaman damgaları anonim erişime kapalıdır.
+revoke all on table public.profiles from public, anon;
+grant select (id, full_name, avatar_url, role) on table public.profiles to anon;
+grant select, insert, update, delete on table public.profiles to authenticated;
+
 drop policy if exists "profiles_select_public" on public.profiles;
 create policy "profiles_select_public" on public.profiles
   for select to anon, authenticated
@@ -773,11 +1405,17 @@ create policy "contents_delete_owner_or_admin" on public.contents
   for delete to authenticated
   using ((author_id = (select auth.uid()) and (select private.is_staff())) or (select private.is_admin()));
 
--- 7.4 FORUM_TOPICS
+-- 7.4 FORUM_TOPICS (silinme bekleyen içerik yalnızca admine görünür)
 drop policy if exists "forum_topics_select_visible" on public.forum_topics;
 create policy "forum_topics_select_visible" on public.forum_topics
   for select to anon, authenticated
-  using (not is_hidden or author_id = (select auth.uid()) or (select private.is_staff()));
+  using (
+    (select private.is_admin())
+    or (
+      deletion_requested_at is null
+      and (not is_hidden or author_id = (select auth.uid()) or (select private.is_staff()))
+    )
+  );
 
 drop policy if exists "forum_topics_insert_auth" on public.forum_topics;
 create policy "forum_topics_insert_auth" on public.forum_topics
@@ -787,21 +1425,41 @@ create policy "forum_topics_insert_auth" on public.forum_topics
 drop policy if exists "forum_topics_update_owner_or_staff" on public.forum_topics;
 create policy "forum_topics_update_owner_or_staff" on public.forum_topics
   for update to authenticated
-  using ((author_id = (select auth.uid()) and not is_locked) or (select private.is_staff()))
-  with check (author_id = (select auth.uid()) or (select private.is_staff()));
+  using (
+    (select private.is_admin())
+    or (
+      deletion_requested_at is null
+      and ((author_id = (select auth.uid()) and not is_locked) or (select private.is_staff()))
+    )
+  )
+  with check (
+    (select private.is_admin())
+    or (
+      deletion_requested_at is null
+      and (author_id = (select auth.uid()) or (select private.is_staff()))
+    )
+  );
 
 drop policy if exists "forum_topics_delete_owner_or_staff" on public.forum_topics;
-create policy "forum_topics_delete_owner_or_staff" on public.forum_topics
+drop policy if exists "forum_topics_delete_owner_or_admin" on public.forum_topics;
+create policy "forum_topics_delete_owner_or_admin" on public.forum_topics
   for delete to authenticated
-  using (author_id = (select auth.uid()) or (select private.is_staff()));
+  using (
+    (select private.is_admin())
+    or (author_id = (select auth.uid()) and deletion_requested_at is null)
+  );
 
 -- 7.5 FORUM_REPLIES
 drop policy if exists "forum_replies_select_visible" on public.forum_replies;
 create policy "forum_replies_select_visible" on public.forum_replies
   for select to anon, authenticated
   using (
-    (not is_hidden or author_id = (select auth.uid()) or (select private.is_staff()))
-    and exists (select 1 from public.forum_topics t where t.id = topic_id)  -- konu görünürlüğünü devralır
+    (select private.is_admin())
+    or (
+      deletion_requested_at is null
+      and (not is_hidden or author_id = (select auth.uid()) or (select private.is_staff()))
+      and exists (select 1 from public.forum_topics t where t.id = topic_id)  -- konu görünürlüğünü devralır
+    )
   );
 
 drop policy if exists "forum_replies_insert_auth" on public.forum_replies;
@@ -821,20 +1479,71 @@ drop policy if exists "forum_replies_update_owner_topicowner_staff" on public.fo
 create policy "forum_replies_update_owner_topicowner_staff" on public.forum_replies
   for update to authenticated
   using (
-    author_id = (select auth.uid())
-    or (select private.is_staff())
-    or exists (select 1 from public.forum_topics t where t.id = topic_id and t.author_id = (select auth.uid()))
+    (select private.is_admin())
+    or (
+      deletion_requested_at is null
+      and (
+        (select private.is_staff())
+        or (
+          not is_hidden
+          and exists (
+            select 1 from public.forum_topics t
+             where t.id = topic_id
+               and not t.is_hidden
+               and not t.is_locked
+               and (author_id = (select auth.uid()) or t.author_id = (select auth.uid()))
+          )
+        )
+      )
+    )
   )
   with check (
-    author_id = (select auth.uid())
-    or (select private.is_staff())
-    or exists (select 1 from public.forum_topics t where t.id = topic_id and t.author_id = (select auth.uid()))
+    (select private.is_admin())
+    or (
+      deletion_requested_at is null
+      and (
+        (select private.is_staff())
+        or (
+          not is_hidden
+          and exists (
+            select 1 from public.forum_topics t
+             where t.id = topic_id
+               and not t.is_hidden
+               and not t.is_locked
+               and (author_id = (select auth.uid()) or t.author_id = (select auth.uid()))
+          )
+        )
+      )
+    )
   );
 
 drop policy if exists "forum_replies_delete_owner_or_staff" on public.forum_replies;
-create policy "forum_replies_delete_owner_or_staff" on public.forum_replies
+drop policy if exists "forum_replies_delete_owner_or_admin" on public.forum_replies;
+create policy "forum_replies_delete_owner_or_admin" on public.forum_replies
   for delete to authenticated
-  using (author_id = (select auth.uid()) or (select private.is_staff()));
+  using (
+    (select private.is_admin())
+    or (
+      author_id = (select auth.uid())
+      and deletion_requested_at is null
+      and exists (
+        select 1 from public.forum_topics t
+         where t.id = topic_id
+           and not t.is_hidden
+           and not t.is_locked
+      )
+    )
+  );
+
+-- 7.5b FORUM_LIKES (okuma: yalnızca kendi beğenileri; yazma/silme yalnızca toggle_forum_like() RPC üzerinden)
+revoke all on table public.forum_likes from public, anon, authenticated;
+grant select on table public.forum_likes to authenticated;
+
+drop policy if exists "forum_likes_select_own" on public.forum_likes;
+create policy "forum_likes_select_own" on public.forum_likes
+  for select to authenticated
+  using (user_id = (select auth.uid()));
+-- INSERT / UPDATE / DELETE izinleri bilinçli olarak kapalıdır: sayaç tutarlılığı toggle_forum_like() ile sağlanır.
 
 -- 7.6 QUIZZES
 drop policy if exists "quizzes_select_published_or_owner" on public.quizzes;
@@ -954,7 +1663,10 @@ create policy "books_delete_owner_or_admin" on public.books
   for delete to authenticated
   using ((added_by = (select auth.uid()) and (select private.is_staff())) or (select private.is_admin()));
 
--- 7.11 FAVORITES (yalnızca sahibi)
+-- 7.11 FAVORITES (yalnızca sahibi — Data API erişimi için açık GRANT + RLS)
+revoke all on table public.favorites from public, anon, authenticated;
+grant select, insert, delete on table public.favorites to authenticated;
+
 drop policy if exists "favorites_select_own" on public.favorites;
 create policy "favorites_select_own" on public.favorites
   for select to authenticated
@@ -991,6 +1703,8 @@ create policy "contact_messages_update_admin" on public.contact_messages
   for update to authenticated
   using ((select private.is_admin()))
   with check ((select private.is_admin()));
+
+grant delete on table public.contact_messages to authenticated;
 
 drop policy if exists "contact_messages_delete_admin" on public.contact_messages;
 create policy "contact_messages_delete_admin" on public.contact_messages
@@ -1255,6 +1969,55 @@ begin
   delete from public.categories
    where slug = any(v_legacy_slugs);
 end $$;
+
+-- Eksik profil satırlarını (varsa) auth.users üzerinden idempotent olarak tamamla;
+-- böylece favorites / forum_likes FK (profiles.id) ihlali oluşmaz.
+insert into public.profiles (id, full_name, role)
+select
+  u.id,
+  nullif(
+    left(
+      btrim(
+        coalesce(
+          nullif(btrim(u.raw_user_meta_data ->> 'full_name'), ''),
+          nullif(btrim(u.raw_user_meta_data ->> 'name'), ''),
+          split_part(coalesce(u.email, ''), '@', 1)
+        )
+      ),
+      120
+    ),
+    ''
+  ),
+  'student'
+from auth.users u
+left join public.profiles p on p.id = u.id
+where p.id is null
+on conflict (id) do nothing;
+
+-- Mevcut forum beğenilerini sayaç sütunlarıyla eşitle
+update public.forum_topics t
+   set like_count = s.cnt
+  from (
+    select target_id, count(*)::int as cnt
+      from public.forum_likes
+     where target_type = 'topic'
+     group by target_id
+  ) s
+ where t.id = s.target_id
+   and t.like_count is distinct from s.cnt;
+
+update public.forum_replies r
+   set like_count = s.cnt
+  from (
+    select target_id, count(*)::int as cnt
+      from public.forum_likes
+     where target_type = 'reply'
+     group by target_id
+  ) s
+ where r.id = s.target_id
+   and r.like_count is distinct from s.cnt;
+
+notify pgrst, 'reload schema';
 
 -- =====================================================================
 --  Şema sonu

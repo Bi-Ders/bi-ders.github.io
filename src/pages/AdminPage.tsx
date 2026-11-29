@@ -1,25 +1,37 @@
 import { useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import {
   BookMarked,
   BookOpen,
+  Check,
   ClipboardCheck,
   Compass,
   Gamepad2,
+  GraduationCap,
   Mail,
+  RotateCcw,
+  ShieldAlert,
+  Trash2,
   Users,
+  X,
 } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { useAsync, usePageMeta } from '../hooks'
 import {
+  deleteContactMessage,
   getAdminStats,
   getAllProfiles,
   getCategories,
   getContactMessages,
+  getPendingForumDeletions,
+  getTeacherRequests,
+  purgeForumItem,
+  restoreForumItem,
+  reviewTeacherRequest,
   setUserRole,
 } from '../services/api'
 import { formatDate, roleLabels } from '../lib/utils'
-import type { AuthorSummary, Role } from '../types'
+import type { AuthorSummary, PendingForumItem, Role } from '../types'
 import { ResourceManager } from '../components/admin/ResourceManager'
 import { ActivityManager } from '../components/admin/ActivityManager'
 import { QuizManager } from '../components/admin/QuizManager'
@@ -29,9 +41,31 @@ import { Avatar, Badge, Chip, PageHeader, RoleBadge } from '../components/ui/Dis
 import { Button } from '../components/ui/Button'
 import { Alert, EmptyState, ErrorState, RowSkeleton, Skeleton } from '../components/ui/Feedback'
 
-type AdminTab = 'resources' | 'activities' | 'quizzes' | 'books' | 'guide' | 'messages' | 'users'
+type AdminTab =
+  | 'resources'
+  | 'activities'
+  | 'quizzes'
+  | 'books'
+  | 'guide'
+  | 'messages'
+  | 'users'
+  | 'teacher-requests'
+  | 'forum-moderation'
 
-const VALID_TABS: AdminTab[] = ['resources', 'activities', 'quizzes', 'books', 'guide', 'messages', 'users']
+const VALID_TABS: AdminTab[] = [
+  'resources',
+  'activities',
+  'quizzes',
+  'books',
+  'guide',
+  'messages',
+  'users',
+  'teacher-requests',
+  'forum-moderation',
+]
+
+/** Yalnızca `admin` rolünün görebileceği sekmeler */
+const ADMIN_ONLY_TABS: AdminTab[] = ['messages', 'users', 'teacher-requests', 'forum-moderation']
 
 export function AdminPage() {
   usePageMeta('Yönetim Paneli', 'Bi Ders! içerik ekleme, test oluşturma, oyun-etkinlik ve kitap mağazası yönetimi.')
@@ -41,7 +75,7 @@ export function AdminPage() {
 
   const rawTab = params.get('sekme') as AdminTab | null
   const tab: AdminTab =
-    rawTab && VALID_TABS.includes(rawTab) && (isAdmin || (rawTab !== 'messages' && rawTab !== 'users'))
+    rawTab && VALID_TABS.includes(rawTab) && (isAdmin || !ADMIN_ONLY_TABS.includes(rawTab))
       ? rawTab
       : 'resources'
 
@@ -56,6 +90,15 @@ export function AdminPage() {
   const categories = useAsync(() => getCategories(), [])
   const messages = useAsync(() => (isAdmin ? getContactMessages() : Promise.resolve([])), [isAdmin])
   const users = useAsync(() => (isAdmin ? getAllProfiles() : Promise.resolve([])), [isAdmin])
+  const teacherRequests = useAsync(() => (isAdmin ? getTeacherRequests() : Promise.resolve([])), [isAdmin])
+  const pendingForum = useAsync(
+    () => (isAdmin ? getPendingForumDeletions() : Promise.resolve<PendingForumItem[]>([])),
+    [isAdmin],
+  )
+
+  const [busyKey, setBusyKey] = useState<string | null>(null)
+  const [confirmMessageId, setConfirmMessageId] = useState<string | null>(null)
+  const [confirmPurgeKey, setConfirmPurgeKey] = useState<string | null>(null)
 
   const currentAuthor: AuthorSummary = {
     id: profile?.id ?? user?.id ?? 'admin',
@@ -68,10 +111,77 @@ export function AdminPage() {
     setFeedback(null)
     try {
       await setUserRole(userId, role)
-      users.setData((prev) => prev?.map((u) => (u.id === userId ? { ...u, role } : u)) ?? prev)
+      users.setData((prev) =>
+        prev?.map((u) =>
+          u.id === userId ? { ...u, role, requested_teacher: role === 'student' ? u.requested_teacher : false } : u,
+        ) ?? prev,
+      )
+      teacherRequests.reload()
       setFeedback(`Kullanıcı rolü "${roleLabels[role]}" olarak güncellendi.`)
     } catch (err) {
       setFeedback(`Hata: ${(err as Error).message}`)
+    }
+  }
+
+  const handleTeacherReview = async (userId: string, approve: boolean) => {
+    setFeedback(null)
+    setBusyKey(`teacher:${userId}`)
+    try {
+      await reviewTeacherRequest(userId, approve)
+      teacherRequests.setData((prev) => prev?.filter((u) => u.id !== userId) ?? prev)
+      users.setData(
+        (prev) =>
+          prev?.map((u) =>
+            u.id === userId ? { ...u, role: approve ? 'teacher' : u.role, requested_teacher: false } : u,
+          ) ?? prev,
+      )
+      setFeedback(approve ? 'Öğretmenlik başvurusu onaylandı; kullanıcı artık öğretmen.' : 'Öğretmenlik başvurusu reddedildi.')
+    } catch (err) {
+      setFeedback(`Hata: ${(err as Error).message}`)
+    } finally {
+      setBusyKey(null)
+    }
+  }
+
+  const handleDeleteMessage = async (messageId: string) => {
+    setFeedback(null)
+    setBusyKey(`message:${messageId}`)
+    try {
+      await deleteContactMessage(messageId)
+      messages.setData((prev) => prev?.filter((m) => m.id !== messageId) ?? prev)
+      setConfirmMessageId(null)
+      stats.reload()
+      setFeedback('Mesaj silindi.')
+    } catch (err) {
+      setFeedback(`Hata: ${(err as Error).message}`)
+    } finally {
+      setBusyKey(null)
+    }
+  }
+
+  const handleForumModeration = async (item: PendingForumItem, action: 'restore' | 'purge') => {
+    const key = `${item.type}:${item.id}`
+    setFeedback(null)
+    setBusyKey(`${action}:${key}`)
+    try {
+      if (action === 'restore') await restoreForumItem(item.type, item.id)
+      else await purgeForumItem(item.type, item.id)
+      pendingForum.setData(
+        (prev) =>
+          prev?.filter((p) => {
+            if (p.type === item.type && p.id === item.id) return false
+            // Konu kalıcı silinince ona ait bekleyen yorumlar da (cascade) kaldırılır.
+            return !(action === 'purge' && item.type === 'topic' && p.type === 'reply' && p.topic_id === item.id)
+          }) ?? prev,
+      )
+      setConfirmPurgeKey(null)
+      stats.reload()
+      const label = item.type === 'topic' ? 'Konu' : 'Yorum'
+      setFeedback(action === 'restore' ? `${label} geri yüklendi ve forumda tekrar görünür.` : `${label} kalıcı olarak silindi.`)
+    } catch (err) {
+      setFeedback(`Hata: ${(err as Error).message}`)
+    } finally {
+      setBusyKey(null)
     }
   }
 
@@ -147,6 +257,13 @@ export function AdminPage() {
               <Chip active={tab === 'users'} onClick={() => setTab('users')}>
                 <Users className="size-3.5" aria-hidden /> Kullanıcılar ({users.data?.length ?? 0})
               </Chip>
+              <Chip active={tab === 'teacher-requests'} onClick={() => setTab('teacher-requests')}>
+                <GraduationCap className="size-3.5" aria-hidden /> Öğretmen Talepleri ({teacherRequests.data?.length ?? 0})
+              </Chip>
+              <Chip active={tab === 'forum-moderation'} onClick={() => setTab('forum-moderation')}>
+                <ShieldAlert className="size-3.5" aria-hidden /> Silinmesi Beklenen Forum İçerikleri (
+                {pendingForum.data?.length ?? 0})
+              </Chip>
             </>
           )}
         </div>
@@ -217,9 +334,41 @@ export function AdminPage() {
                     <p className="font-semibold text-ink">
                       {m.name} <span className="font-normal text-muted">({m.email})</span>
                     </p>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <Badge tone={m.status === 'new' ? 'sun' : 'neutral'}>{m.status === 'new' ? 'Yeni' : 'Okundu'}</Badge>
                       <span className="text-xs text-muted">{formatDate(m.created_at)}</span>
+                      {confirmMessageId === m.id ? (
+                        <span className="inline-flex items-center gap-1.5 rounded-xl border border-danger/40 bg-danger-soft px-2.5 py-1">
+                          <span className="text-xs font-bold text-danger">Emin misiniz?</span>
+                          <Button
+                            size="sm"
+                            variant="danger"
+                            loading={busyKey === `message:${m.id}`}
+                            onClick={() => void handleDeleteMessage(m.id)}
+                            className="h-7 px-2.5 text-xs"
+                          >
+                            Evet, Sil
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => setConfirmMessageId(null)}
+                            className="h-7 px-2 text-xs"
+                          >
+                            Vazgeç
+                          </Button>
+                        </span>
+                      ) : (
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          onClick={() => setConfirmMessageId(m.id)}
+                          icon={<Trash2 className="size-3.5" />}
+                          aria-label={`${m.name} adlı kişinin mesajını sil`}
+                        >
+                          Sil
+                        </Button>
+                      )}
                     </div>
                   </div>
                   {m.subject && <p className="mt-1 text-sm font-semibold text-ink-soft">{m.subject}</p>}
@@ -247,8 +396,16 @@ export function AdminPage() {
                   <div className="flex items-center gap-3">
                     <Avatar name={u.full_name} src={u.avatar_url} size="sm" />
                     <div>
-                      <p className="font-semibold text-ink">{u.full_name ?? 'İsimsiz üye'}</p>
-                      <p className="text-xs text-muted">{u.school ?? u.username ?? formatDate(u.created_at)}</p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="font-semibold text-ink">{u.full_name ?? 'İsimsiz üye'}</p>
+                        {u.role === 'student' && u.requested_teacher && (
+                          <Badge tone="sun">Öğretmenlik Talebi</Badge>
+                        )}
+                      </div>
+                      <p className="text-xs text-muted">
+                        {[u.username ? `@${u.username}` : null, u.school, u.grade].filter(Boolean).join(' · ') ||
+                          formatDate(u.created_at)}
+                      </p>
                     </div>
                   </div>
                   <div className="flex items-center gap-3">
@@ -271,6 +428,178 @@ export function AdminPage() {
                 </div>
               ))
             )}
+          </div>
+        )}
+
+        {tab === 'teacher-requests' && isAdmin && (
+          <div className="card divide-y divide-line overflow-hidden">
+            {teacherRequests.loading ? (
+              <>
+                <RowSkeleton />
+                <RowSkeleton />
+              </>
+            ) : teacherRequests.error ? (
+              <div className="p-5">
+                <ErrorState message={teacherRequests.error} onRetry={teacherRequests.reload} />
+              </div>
+            ) : !teacherRequests.data?.length ? (
+              <div className="p-6">
+                <EmptyState
+                  icon={<GraduationCap className="size-6" />}
+                  title="Bekleyen öğretmen talebi yok"
+                  description="Profilinde öğretmen hesabı talep eden üyeler burada listelenir."
+                />
+              </div>
+            ) : (
+              teacherRequests.data.map((u) => {
+                const busy = busyKey === `teacher:${u.id}`
+                return (
+                  <div key={u.id} className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+                    <div className="flex items-center gap-3">
+                      <Avatar name={u.full_name} src={u.avatar_url} size="sm" />
+                      <div>
+                        <p className="font-semibold text-ink">{u.full_name ?? 'İsimsiz üye'}</p>
+                        <dl className="mt-0.5 grid gap-x-4 text-xs text-muted sm:grid-cols-[auto_auto]">
+                          <div>
+                            <dt className="inline font-semibold text-ink-soft">Okul: </dt>
+                            <dd className="inline">{u.school || 'Belirtilmemiş'}</dd>
+                          </div>
+                          <div>
+                            <dt className="inline font-semibold text-ink-soft">Branş: </dt>
+                            <dd className="inline">{u.grade || 'Belirtilmemiş'}</dd>
+                          </div>
+                        </dl>
+                        <p className="mt-0.5 text-[11px] text-muted">
+                          {u.username ? `@${u.username} · ` : ''}Kayıt: {formatDate(u.created_at)}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        size="sm"
+                        loading={busy}
+                        onClick={() => void handleTeacherReview(u.id, true)}
+                        icon={<Check className="size-3.5" />}
+                      >
+                        Onayla
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        disabled={busy}
+                        onClick={() => void handleTeacherReview(u.id, false)}
+                        icon={<X className="size-3.5" />}
+                      >
+                        Reddet
+                      </Button>
+                    </div>
+                  </div>
+                )
+              })
+            )}
+          </div>
+        )}
+
+        {tab === 'forum-moderation' && isAdmin && (
+          <div className="space-y-4">
+            <Alert tone="info">
+              Öğretmenlerin forumda sildiği konu ve yorumlar kalıcı silinmez; kullanıcılardan gizlenir ve burada onayını
+              bekler. “Kalıcı Sil” kaydı veritabanından tamamen kaldırır, “Geri Yükle” forumda tekrar görünür yapar.
+            </Alert>
+            <div className="card divide-y divide-line overflow-hidden">
+              {pendingForum.loading ? (
+                <>
+                  <RowSkeleton />
+                  <RowSkeleton />
+                </>
+              ) : pendingForum.error ? (
+                <div className="p-5">
+                  <ErrorState message={pendingForum.error} onRetry={pendingForum.reload} />
+                </div>
+              ) : !pendingForum.data?.length ? (
+                <div className="p-6">
+                  <EmptyState icon={<ShieldAlert className="size-6" />} title="Silinmesi beklenen forum içeriği yok" />
+                </div>
+              ) : (
+                pendingForum.data.map((item) => {
+                  const key = `${item.type}:${item.id}`
+                  const anyBusy = busyKey === `restore:${key}` || busyKey === `purge:${key}`
+                  return (
+                    <div key={key} className="px-5 py-4">
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Badge tone={item.type === 'topic' ? 'sun' : 'neutral'}>
+                              {item.type === 'topic' ? 'Konu' : 'Yorum'}
+                            </Badge>
+                            <Link
+                              to={`/forum/${item.topic_id}`}
+                              className="truncate font-semibold text-ink hover:underline"
+                            >
+                              {item.type === 'reply' ? `↳ ${item.title}` : item.title}
+                            </Link>
+                          </div>
+                          <p className="mt-1 line-clamp-3 text-sm whitespace-pre-line text-muted">{item.body}</p>
+                          <p className="mt-2 text-xs text-muted">
+                            Yazan: <span className="font-semibold text-ink-soft">{item.author?.full_name ?? 'Üye'}</span>
+                            {' · '}Silme talebi:{' '}
+                            <span className="font-semibold text-ink-soft">{item.requested_by?.full_name ?? 'Öğretmen'}</span>
+                            {' · '}
+                            {formatDate(item.deletion_requested_at)}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            loading={busyKey === `restore:${key}`}
+                            disabled={anyBusy}
+                            onClick={() => void handleForumModeration(item, 'restore')}
+                            icon={<RotateCcw className="size-3.5" />}
+                          >
+                            Geri Yükle
+                          </Button>
+                          {confirmPurgeKey === key ? (
+                            <span className="inline-flex items-center gap-1.5 rounded-xl border border-danger/40 bg-danger-soft px-2.5 py-1">
+                              <span className="text-xs font-bold text-danger">
+                                {item.type === 'topic' ? 'Konu ve tüm yorumları silinecek. Emin misiniz?' : 'Emin misiniz?'}
+                              </span>
+                              <Button
+                                size="sm"
+                                variant="danger"
+                                loading={busyKey === `purge:${key}`}
+                                onClick={() => void handleForumModeration(item, 'purge')}
+                                className="h-7 px-2.5 text-xs"
+                              >
+                                Evet, Sil
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => setConfirmPurgeKey(null)}
+                                className="h-7 px-2 text-xs"
+                              >
+                                Vazgeç
+                              </Button>
+                            </span>
+                          ) : (
+                            <Button
+                              size="sm"
+                              variant="danger"
+                              disabled={anyBusy}
+                              onClick={() => setConfirmPurgeKey(key)}
+                              icon={<Trash2 className="size-3.5" />}
+                            >
+                              Kalıcı Sil
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  )
+                })
+              )}
+            </div>
           </div>
         )}
       </section>

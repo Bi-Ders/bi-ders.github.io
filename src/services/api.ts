@@ -7,8 +7,8 @@
  * kullanılır (Demo Modu).
  */
 import { supabase } from '../lib/supabase'
-import { detectPaymentProvider, matches, slugify } from '../lib/utils'
-import { compressImageToWebPFile } from '../components/admin/fileHelpers'
+import { detectPaymentProvider, matches, sanitizeCardGradient, slugify } from '../lib/utils'
+import { compressAvatarImageFile, compressImageToWebPFile } from '../components/admin/fileHelpers'
 import {
   mockBooks,
   mockCategories,
@@ -38,10 +38,12 @@ import type {
   DocumentFormat,
   FavoriteItemType,
   FavoriteResolved,
+  ForumItemType,
   ForumReply,
   ForumTopic,
   InteractiveActivity,
   ModuleResource,
+  PendingForumItem,
   Profile,
   Quiz,
   QuizQuestion,
@@ -69,6 +71,20 @@ function toUuidOrNull(value: string | null | undefined): string | null {
   return isUuid(value) ? value : null
 }
 
+/**
+ * PostgREST filtre (.or / .ilike) enjeksiyonunu ve joker karakter kötüye kullanımını
+ * önlemek için arama terimini merkezi olarak temizler.
+ */
+export function sanitizeSearchTerm(raw: string | null | undefined, maxLen = 100): string {
+  if (!raw) return ''
+  return raw
+    .replace(/[\p{Cc}%,()*_\\"']/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, maxLen)
+    .trim()
+}
+
 function makeSafeSlug(title: string, fallbackPrefix = 'icerik'): string {
   const raw = slugify(title)
     .replace(/[^a-z0-9-]/g, '')
@@ -79,24 +95,71 @@ function makeSafeSlug(title: string, fallbackPrefix = 'icerik'): string {
   return `${base || fallbackPrefix}-${suffix}`
 }
 
+async function resolveSupabaseUserId(options: { required?: boolean } = {}): Promise<string | null> {
+  if (!supabase) return null
+  const { data } = await supabase.auth.getSession()
+  let session = data.session
+  if (session) {
+    const expiresAt = session.expires_at ?? 0
+    const nowSec = Math.floor(Date.now() / 1000)
+    if (!session.access_token || (expiresAt > 0 && expiresAt - nowSec < 60)) {
+      const { data: refreshed } = await supabase.auth.refreshSession()
+      session = refreshed.session ?? session
+    }
+  }
+  const uid = session?.user?.id ?? null
+  if (!uid && options.required) {
+    throw new Error('Bu işlem için hesabınıza giriş yapmalısınız.')
+  }
+  return uid
+}
+
 async function requireSupabaseUserId(fallbackId?: string | null): Promise<string> {
   if (!supabase) return fallbackId ?? 'admin'
-  const { data } = await supabase.auth.getSession()
-  const uid = data.session?.user?.id ?? (isUuid(fallbackId) ? fallbackId : null)
+  const uid = (await resolveSupabaseUserId()) ?? (isUuid(fallbackId) ? fallbackId : null)
   if (!uid) {
     throw new Error('Bu işlem için geçerli bir öğretmen veya yönetici oturumu ile giriş yapmalısınız.')
   }
   return uid
 }
 
-function fail(error: { message: string; code?: string } | null): never | void {
+function fail(error: { message: string; code?: string; details?: string; hint?: string } | null): never | void {
   if (!error) return
-  if (error.code === '42501' || error.message.toLowerCase().includes('row-level security')) {
+  if (import.meta.env.DEV) {
+    console.error('[Bi Ders! Supabase Hatası]', error)
+  }
+  const msgLower = error.message.toLowerCase()
+  if (
+    error.code === '42501' ||
+    msgLower.includes('row-level security') ||
+    msgLower.includes('permission denied')
+  ) {
+    if (msgLower.includes('giriş yapmalısınız')) {
+      throw new Error('Bu işlem için hesabınıza giriş yapmalısınız.')
+    }
     throw new Error(
       'Bu işlem için yetkiniz yok. Öğretmen veya yönetici rolüne sahip bir hesapla giriş yaptığınızdan emin olun.',
     )
   }
-  throw new Error(error.message)
+  if (error.code === 'P0001') {
+    throw new Error('Çok sık işlem yapıyorsunuz. Lütfen bir dakika bekleyip tekrar deneyin.')
+  }
+  if (error.code === 'P0002') {
+    throw new Error('İstenen kayıt bulunamadı.')
+  }
+  if (error.code === '23505') {
+    throw new Error('Bu kayıt zaten mevcut.')
+  }
+  if (error.code === '23514') {
+    throw new Error('Girilen bilgiler geçerli biçim veya güvenlik kurallarına uymuyor.')
+  }
+  if (error.code === '23503') {
+    throw new Error('İlişkili kayıt bulunamadı veya işlem tamamlanamadı.')
+  }
+  if (error.code === '22023' || error.code === '22P02') {
+    throw new Error('Gönderilen veri biçimi geçersiz.')
+  }
+  throw new Error('İşlem sırasında bir hata oluştu. Lütfen bilgilerinizi kontrol edip tekrar deneyin.')
 }
 
 /** Demo modunda yapılan değişiklikleri tarayıcıda (localStorage) saklar */
@@ -241,7 +304,7 @@ export async function uploadFile(
 
   const accessToken = await getSupabaseAccessToken()
   if (!accessToken) {
-    throw new Error('Dosya yüklemek için geçerli bir öğretmen veya yönetici oturumu ile giriş yapmalısınız.')
+    throw new Error('Dosya yüklemek için giriş yapmalısınız.')
   }
 
   const formData = new FormData()
@@ -288,6 +351,28 @@ export async function uploadFile(
   }
 }
 
+export const MAX_AVATAR_R2_UPLOAD_BYTES = 1 * 1024 * 1024 // 1 MB
+
+/**
+ * Profil fotoğrafını istemci tarafında kare (maks. 512x512 WebP/JPEG) boyuta
+ * sıkıştırır ve kullanıcının kendi `avatars/{userId}` klasörüne yükler.
+ */
+export async function uploadAvatar(file: File, userId: string): Promise<UploadedFileResult> {
+  const cleanUserId = userId.trim()
+  if (!cleanUserId) {
+    throw new Error('Profil fotoğrafı yüklemek için giriş yapmalısınız.')
+  }
+  const compressed = await compressAvatarImageFile(file, 512, 0.85)
+  if (compressed.size > MAX_AVATAR_R2_UPLOAD_BYTES) {
+    throw new Error('Profil fotoğrafı en fazla 1 MB olabilir.')
+  }
+  return uploadFile(compressed, {
+    folder: `avatars/${cleanUserId}`,
+    compressImage: false,
+    maxDemoBytes: MAX_AVATAR_R2_UPLOAD_BYTES,
+  })
+}
+
 /**
  * Cloudflare R2'deki dosyayı siler (DELETE /delete).
  * Demo Modu'nda veya yerel/harici URL'lerde sessizce atlanır.
@@ -307,7 +392,7 @@ export async function deleteUploadedFile(
   const accessToken = await getSupabaseAccessToken()
   if (!accessToken) {
     if (options.silent) return false
-    throw new Error('Dosya silmek için geçerli bir öğretmen veya yönetici oturumu gereklidir.')
+    throw new Error('Dosya silmek için giriş yapmalısınız.')
   }
 
   const isUrl = /^https?:\/\//i.test(trimmed)
@@ -350,13 +435,32 @@ function getDemoLikeCount(baseCount: number, key: string): number {
   return baseCount + (map[key]?.length ?? 0)
 }
 
-function getMergedDemoTopics(): ForumTopic[] {
+/** Demo: öğretmen silme talepleri (id -> { at, by }) */
+type DemoPendingMap = Record<string, { at: string; by: string }>
+
+function getDemoPending(type: ForumItemType): DemoPendingMap {
+  return demoStore.get<DemoPendingMap>(type === 'topic' ? 'forum_topics_pending' : 'forum_replies_pending', {})
+}
+
+function setDemoPending(type: ForumItemType, map: DemoPendingMap): void {
+  demoStore.set(type === 'topic' ? 'forum_topics_pending' : 'forum_replies_pending', map)
+}
+
+/** Silinme onayı bekleyen (gizlenmiş) forum içeriği mi? */
+function isPendingDeletion(item: { deletion_requested_at?: string | null }): boolean {
+  return Boolean(item.deletion_requested_at)
+}
+
+function getMergedDemoTopics(includePending = false): ForumTopic[] {
   const added = demoStore.get<ForumTopic[]>('forum_topics_added', [])
   const patches = demoStore.get<Record<string, TopicPatch>>('forum_topics_patches', {})
   const deleted = new Set(demoStore.get<string[]>('forum_topics_deleted', []))
+  const pending = getDemoPending('topic')
   const allReplies = getMergedDemoReplies()
 
-  const combined = [...added, ...mockForumTopics].filter((t) => !deleted.has(t.id))
+  const combined = [...added, ...mockForumTopics]
+    .filter((t) => !deleted.has(t.id))
+    .filter((t) => includePending || !pending[t.id])
   return combined.map((t) => {
     const patch = patches[t.id]
     const topicReplies = allReplies.filter((r) => r.topic_id === t.id)
@@ -368,21 +472,29 @@ function getMergedDemoTopics(): ForumTopic[] {
       reply_count: topicReplies.length,
       last_activity_at: patch?.last_activity_at ?? latestReply?.created_at ?? t.last_activity_at,
       like_count: getDemoLikeCount(baseLikes, `topic:${t.id}`),
+      is_hidden: Boolean(pending[t.id]),
+      deletion_requested_at: pending[t.id]?.at ?? null,
+      deletion_requested_by: pending[t.id]?.by ?? null,
     }
   })
 }
 
-function getMergedDemoReplies(): ForumReply[] {
+function getMergedDemoReplies(includePending = false): ForumReply[] {
   const added = demoStore.get<ForumReply[]>('forum_replies_added', [])
   const acceptedMap = demoStore.get<Record<string, boolean>>('forum_replies_accepted', {})
   const deleted = new Set(demoStore.get<string[]>('forum_replies_deleted', []))
+  const pending = getDemoPending('reply')
 
   return [...mockForumReplies, ...added]
     .filter((r) => !deleted.has(r.id))
+    .filter((r) => includePending || !pending[r.id])
     .map((r) => ({
       ...r,
       is_accepted: acceptedMap[r.id] !== undefined ? acceptedMap[r.id]! : r.is_accepted,
       like_count: getDemoLikeCount(r.like_count ?? 0, `reply:${r.id}`),
+      is_hidden: Boolean(pending[r.id]),
+      deletion_requested_at: pending[r.id]?.at ?? null,
+      deletion_requested_by: pending[r.id]?.by ?? null,
     }))
     .sort((a, b) => a.created_at.localeCompare(b.created_at))
 }
@@ -602,12 +714,14 @@ function contentRowToActivity(row: Content): InteractiveActivity {
       : 'html5'
   const unit = typeof meta?.unit === 'string' && meta.unit.trim() ? meta.unit.trim() : 'Genel'
   const durationMinutes = Math.max(1, Math.round(Number(meta?.duration_minutes) || 5))
-  const gradient =
-    typeof meta?.gradient === 'string' && meta.gradient.trim()
-      ? meta.gradient
-      : kind === 'game'
-        ? 'from-fuchsia-600 via-purple-600 to-indigo-600'
-        : 'from-cyan-600 via-blue-600 to-indigo-600'
+  const defaultGradient =
+    kind === 'game'
+      ? 'from-fuchsia-600 via-purple-600 to-indigo-600'
+      : 'from-cyan-600 via-blue-600 to-indigo-600'
+  const gradient = sanitizeCardGradient(
+    typeof meta?.gradient === 'string' ? meta.gradient : null,
+    defaultGradient,
+  )
   const cleanTags = (Array.isArray(row.tags) ? row.tags : []).filter((t) => !t.startsWith(MODULE_TAG_PREFIX))
 
   return {
@@ -649,11 +763,15 @@ export async function getCategories(): Promise<Category[]> {
 type ListOptions = { limit?: number; query?: string; categorySlug?: string }
 
 export async function getContents({ limit, query, categorySlug }: ListOptions = {}): Promise<Content[]> {
+  const hasRawQuery = Boolean(query && query.trim())
+  const cleanQuery = query ? sanitizeSearchTerm(query) : ''
+  if (hasRawQuery && !cleanQuery) return []
+
   if (!supabase) {
     await demoDelay()
     let list = getMergedDemoContents().filter((c) => c.status === 'published')
     if (categorySlug) list = list.filter((c) => c.category?.slug === categorySlug)
-    if (query) list = list.filter((c) => matches([c.title, c.summary, c.category?.name, ...c.tags], query))
+    if (cleanQuery) list = list.filter((c) => matches([c.title, c.summary, c.category?.name, ...c.tags], cleanQuery))
     return limit ? list.slice(0, limit) : list
   }
   let q = supabase
@@ -663,7 +781,9 @@ export async function getContents({ limit, query, categorySlug }: ListOptions = 
     .not('tags', 'ov', `{${ALL_MODULE_TAGS.join(',')}}`)
     .order('published_at', { ascending: false })
   if (categorySlug) q = q.eq('category.slug', categorySlug)
-  if (query) q = q.textSearch('search_vector', query, { type: 'websearch', config: 'turkish' })
+  if (cleanQuery) {
+    q = q.or(`title.ilike.%${cleanQuery}%,summary.ilike.%${cleanQuery}%,search_vector.wfts(turkish).${cleanQuery}`)
+  }
   if (limit) q = q.limit(limit)
   const { data, error } = await q
   fail(error)
@@ -778,11 +898,14 @@ export async function deleteContent(contentId: string): Promise<void> {
     .from('contents')
     .delete()
     .eq('id', contentId)
-    .select('file_url, cover_url')
+    .select('id, file_url, cover_url')
     .maybeSingle()
   fail(error)
-  if (data?.file_url) void deleteUploadedFile(String(data.file_url), { silent: true })
-  if (data?.cover_url) void deleteUploadedFile(String(data.cover_url), { silent: true })
+  if (!data) {
+    throw new Error('İçerik silinemedi veya bu işlem için yetkiniz yok.')
+  }
+  if (data.file_url) void deleteUploadedFile(String(data.file_url), { silent: true })
+  if (data.cover_url) void deleteUploadedFile(String(data.cover_url), { silent: true })
 }
 
 // ---------------------------------------------------------------
@@ -980,11 +1103,14 @@ export async function deleteModuleResource(resourceId: string): Promise<void> {
     .from('contents')
     .delete()
     .eq('id', resourceId)
-    .select('file_url, cover_url')
+    .select('id, file_url, cover_url')
     .maybeSingle()
   fail(error)
-  if (data?.file_url) void deleteUploadedFile(String(data.file_url), { silent: true })
-  if (data?.cover_url) void deleteUploadedFile(String(data.cover_url), { silent: true })
+  if (!data) {
+    throw new Error('Doküman silinemedi veya bu işlem için yetkiniz yok.')
+  }
+  if (data.file_url) void deleteUploadedFile(String(data.file_url), { silent: true })
+  if (data.cover_url) void deleteUploadedFile(String(data.cover_url), { silent: true })
 }
 
 export function recordResourceDownload(resourceId: string, currentCount?: number): number {
@@ -1164,21 +1290,33 @@ export async function deleteActivity(activityId: string): Promise<void> {
     return
   }
 
-  const { error } = await supabase.from('contents').delete().eq('id', activityId)
+  const { data, error } = await supabase
+    .from('contents')
+    .delete()
+    .eq('id', activityId)
+    .select('id')
+    .maybeSingle()
   fail(error)
+  if (!data) {
+    throw new Error('Etkinlik silinemedi veya bu işlem için yetkiniz yok.')
+  }
 }
 
 // ---------------------------------------------------------------
 // Forum
 // ---------------------------------------------------------------
 export async function getForumTopics({ limit, query, categorySlug }: ListOptions = {}): Promise<ForumTopic[]> {
+  const hasRawQuery = Boolean(query && query.trim())
+  const cleanQuery = query ? sanitizeSearchTerm(query) : ''
+  if (hasRawQuery && !cleanQuery) return []
+
   if (!supabase) {
     await demoDelay()
     let list = getMergedDemoTopics().sort(
       (a, b) => Number(b.is_pinned) - Number(a.is_pinned) || b.last_activity_at.localeCompare(a.last_activity_at),
     )
     if (categorySlug) list = list.filter((t) => t.category?.slug === categorySlug)
-    if (query) list = list.filter((t) => matches([t.title, t.body, ...t.tags], query))
+    if (cleanQuery) list = list.filter((t) => matches([t.title, t.body, ...t.tags], cleanQuery))
     return limit ? list.slice(0, limit) : list
   }
   let q = supabase
@@ -1187,15 +1325,17 @@ export async function getForumTopics({ limit, query, categorySlug }: ListOptions
     .order('is_pinned', { ascending: false })
     .order('last_activity_at', { ascending: false })
   if (categorySlug) q = q.eq('category.slug', categorySlug)
-  if (query) q = q.ilike('title', `%${query}%`)
+  if (cleanQuery) q = q.ilike('title', `%${cleanQuery}%`)
   if (limit) q = q.limit(limit)
   const { data, error } = await q
   fail(error)
-  const likesMap = getLikesMap()
-  return ((data ?? []) as unknown as ForumTopic[]).map((t) => ({
-    ...t,
-    like_count: likesMap[`topic:${t.id}`]?.length ?? 0,
-  }))
+  // Yönetici RLS ile silinme bekleyen içeriği de görebilir; forum listesinde her zaman gizle.
+  return ((data ?? []) as unknown as ForumTopic[])
+    .filter((t) => !isPendingDeletion(t))
+    .map((t) => ({
+      ...t,
+      like_count: Math.max(0, Number(t.like_count ?? 0)),
+    }))
 }
 
 export async function getForumTopic(id: string): Promise<{ topic: ForumTopic; replies: ForumReply[] } | null> {
@@ -1214,16 +1354,18 @@ export async function getForumTopic(id: string): Promise<{ topic: ForumTopic; re
   fail(e2)
   if (!topic) return null
   void supabase.rpc('increment_view', { p_table: 'forum_topics', p_id: id })
-  const likesMap = getLikesMap()
+  const topicRow = topic as unknown as ForumTopic
   return {
     topic: {
-      ...(topic as unknown as ForumTopic),
-      like_count: likesMap[`topic:${id}`]?.length ?? 0,
+      ...topicRow,
+      like_count: Math.max(0, Number(topicRow.like_count ?? 0)),
     },
-    replies: ((replies ?? []) as unknown as ForumReply[]).map((r) => ({
-      ...r,
-      like_count: likesMap[`reply:${r.id}`]?.length ?? 0,
-    })),
+    replies: ((replies ?? []) as unknown as ForumReply[])
+      .filter((r) => !isPendingDeletion(r))
+      .map((r) => ({
+        ...r,
+        like_count: Math.max(0, Number(r.like_count ?? 0)),
+      })),
   }
 }
 
@@ -1279,7 +1421,8 @@ export async function createForumTopic(input: CreateForumTopicInput, author: Aut
     .select(`*, ${AUTHOR}, ${CATEGORY}`)
     .single()
   fail(error)
-  return data as unknown as ForumTopic
+  const createdTopic = data as unknown as ForumTopic
+  return { ...createdTopic, like_count: Math.max(0, Number(createdTopic.like_count ?? 0)) }
 }
 
 export async function createForumReply(topicId: string, body: string, author: AuthorSummary): Promise<ForumReply> {
@@ -1313,7 +1456,8 @@ export async function createForumReply(topicId: string, body: string, author: Au
     .select(`*, ${AUTHOR}`)
     .single()
   fail(error)
-  return data as unknown as ForumReply
+  const createdReply = data as unknown as ForumReply
+  return { ...createdReply, like_count: Math.max(0, Number(createdReply.like_count ?? 0)) }
 }
 
 export async function updateForumTopic(
@@ -1340,8 +1484,16 @@ export async function deleteForumTopic(topicId: string): Promise<void> {
     }
     return
   }
-  const { error } = await supabase.from('forum_topics').delete().eq('id', topicId)
+  const { data, error } = await supabase
+    .from('forum_topics')
+    .delete()
+    .eq('id', topicId)
+    .select('id')
+    .maybeSingle()
   fail(error)
+  if (!data) {
+    throw new Error('Konu silinemedi veya bu işlem için yetkiniz yok.')
+  }
 }
 
 export async function toggleReplyAccepted(topicId: string, replyId: string, nextValue: boolean): Promise<void> {
@@ -1370,8 +1522,163 @@ export async function deleteForumReply(replyId: string): Promise<void> {
     }
     return
   }
-  const { error } = await supabase.from('forum_replies').delete().eq('id', replyId)
+  const { data, error } = await supabase
+    .from('forum_replies')
+    .delete()
+    .eq('id', replyId)
+    .select('id')
+    .maybeSingle()
   fail(error)
+  if (!data) {
+    throw new Error('Yorum silinemedi veya bu işlem için yetkiniz yok.')
+  }
+}
+
+// ---------------------------------------------------------------
+// Öğretmen moderasyonu: onaylı gizli silme (yönetici onayı bekler)
+// ---------------------------------------------------------------
+
+/**
+ * Öğretmen silme talebi: içerik kalıcı silinmez; `deletion_requested_at` + `is_hidden = true`
+ * olarak işaretlenir ve yönetici dışında herkes için forumdan anında gizlenir.
+ */
+export async function requestForumDeletion(type: ForumItemType, itemId: string, requestedBy: string): Promise<void> {
+  if (!supabase) {
+    await demoDelay(150)
+    const map = getDemoPending(type)
+    if (!map[itemId]) {
+      map[itemId] = { at: new Date().toISOString(), by: requestedBy }
+      setDemoPending(type, map)
+    }
+    return
+  }
+  const { error } = await supabase.rpc('request_forum_deletion', { p_item_type: type, p_item_id: itemId })
+  fail(error)
+}
+
+/** Yönetici: silinme talebi bekleyen konu ve yorumları listeler (en yeni talep üstte). */
+export async function getPendingForumDeletions(): Promise<PendingForumItem[]> {
+  if (!supabase) {
+    await demoDelay()
+    const topicPending = getDemoPending('topic')
+    const replyPending = getDemoPending('reply')
+    const allTopics = getMergedDemoTopics(true)
+    const profileOf = (id: string): AuthorSummary | null => {
+      const p = mockProfiles.find((x) => x.id === id)
+      return p ? { id: p.id, full_name: p.full_name, avatar_url: p.avatar_url, role: p.role } : null
+    }
+    const topics: PendingForumItem[] = allTopics
+      .filter((t) => topicPending[t.id])
+      .map((t) => ({
+        type: 'topic',
+        id: t.id,
+        topic_id: t.id,
+        title: t.title,
+        body: t.body,
+        author: t.author ?? null,
+        deletion_requested_at: topicPending[t.id]!.at,
+        requested_by: profileOf(topicPending[t.id]!.by),
+      }))
+    const replies: PendingForumItem[] = getMergedDemoReplies(true)
+      .filter((r) => replyPending[r.id])
+      .map((r) => ({
+        type: 'reply',
+        id: r.id,
+        topic_id: r.topic_id,
+        title: allTopics.find((t) => t.id === r.topic_id)?.title ?? 'Silinmiş konu',
+        body: r.body,
+        author: r.author ?? null,
+        deletion_requested_at: replyPending[r.id]!.at,
+        requested_by: profileOf(replyPending[r.id]!.by),
+      }))
+    return [...topics, ...replies].sort((a, b) => b.deletion_requested_at.localeCompare(a.deletion_requested_at))
+  }
+
+  const [{ data: topics, error: e1 }, { data: replies, error: e2 }] = await Promise.all([
+    supabase
+      .from('forum_topics')
+      .select(`id, title, body, deletion_requested_at, deletion_requested_by, ${AUTHOR}`)
+      .not('deletion_requested_at', 'is', null)
+      .order('deletion_requested_at', { ascending: false })
+      .limit(100),
+    supabase
+      .from('forum_replies')
+      .select(`id, topic_id, body, deletion_requested_at, deletion_requested_by, ${AUTHOR}, topic:forum_topics(id, title)`)
+      .not('deletion_requested_at', 'is', null)
+      .order('deletion_requested_at', { ascending: false })
+      .limit(100),
+  ])
+  fail(e1)
+  fail(e2)
+
+  type TopicRow = {
+    id: string
+    title: string
+    body: string
+    deletion_requested_at: string
+    deletion_requested_by: string | null
+    author: AuthorSummary | null
+  }
+  type ReplyRow = Omit<TopicRow, 'title'> & { topic_id: string; topic: { id: string; title: string } | null }
+  const topicRows = (topics ?? []) as unknown as TopicRow[]
+  const replyRows = (replies ?? []) as unknown as ReplyRow[]
+
+  const requesterIds = [
+    ...new Set([...topicRows, ...replyRows].map((r) => r.deletion_requested_by).filter((id): id is string => Boolean(id))),
+  ]
+  const requesters = new Map<string, AuthorSummary>()
+  if (requesterIds.length) {
+    const { data: profs } = await supabase.from('profiles').select('id, full_name, avatar_url, role').in('id', requesterIds)
+    ;((profs ?? []) as AuthorSummary[]).forEach((p) => requesters.set(p.id, p))
+  }
+  const requesterOf = (id: string | null) => (id ? (requesters.get(id) ?? null) : null)
+
+  return [
+    ...topicRows.map<PendingForumItem>((t) => ({
+      type: 'topic',
+      id: t.id,
+      topic_id: t.id,
+      title: t.title,
+      body: t.body,
+      author: t.author,
+      deletion_requested_at: t.deletion_requested_at,
+      requested_by: requesterOf(t.deletion_requested_by),
+    })),
+    ...replyRows.map<PendingForumItem>((r) => ({
+      type: 'reply',
+      id: r.id,
+      topic_id: r.topic_id,
+      title: r.topic?.title ?? 'Konu bulunamadı',
+      body: r.body,
+      author: r.author,
+      deletion_requested_at: r.deletion_requested_at,
+      requested_by: requesterOf(r.deletion_requested_by),
+    })),
+  ].sort((a, b) => b.deletion_requested_at.localeCompare(a.deletion_requested_at))
+}
+
+/** Yönetici: silinme talebini iptal eder, içerik forumda tekrar görünür olur. */
+export async function restoreForumItem(type: ForumItemType, itemId: string): Promise<void> {
+  if (!supabase) {
+    await demoDelay(150)
+    const map = getDemoPending(type)
+    delete map[itemId]
+    setDemoPending(type, map)
+    return
+  }
+  const { error } = await supabase.rpc('restore_forum_item', { p_item_type: type, p_item_id: itemId })
+  fail(error)
+}
+
+/** Yönetici: silinme bekleyen içeriği veritabanından kalıcı olarak siler. */
+export async function purgeForumItem(type: ForumItemType, itemId: string): Promise<void> {
+  if (!supabase) {
+    const map = getDemoPending(type)
+    delete map[itemId]
+    setDemoPending(type, map)
+  }
+  if (type === 'topic') await deleteForumTopic(itemId)
+  else await deleteForumReply(itemId)
 }
 
 async function getForumReplyById(replyId: string): Promise<ForumReply | null> {
@@ -1382,10 +1689,10 @@ async function getForumReplyById(replyId: string): Promise<ForumReply | null> {
     .eq('id', replyId)
     .maybeSingle()
   if (error || !data) return null
-  const likesMap = getLikesMap()
+  const replyRow = data as unknown as ForumReply
   return {
-    ...(data as unknown as ForumReply),
-    like_count: likesMap[`reply:${replyId}`]?.length ?? 0,
+    ...replyRow,
+    like_count: Math.max(0, Number(replyRow.like_count ?? 0)),
   }
 }
 
@@ -1448,38 +1755,125 @@ export function subscribeForumReplies(
   }
 }
 
-export function isForumItemLiked(userId: string | null | undefined, targetType: 'topic' | 'reply', targetId: string): boolean {
-  if (!userId) return false
-  const map = getLikesMap()
-  return (map[`${targetType}:${targetId}`] ?? []).includes(userId)
+export async function getUserForumLikes(
+  userId: string | null | undefined,
+  targets?: { topicIds?: string[]; replyIds?: string[] },
+): Promise<Set<string>> {
+  const liked = new Set<string>()
+  if (!userId) return liked
+
+  if (!supabase) {
+    const map = getLikesMap()
+    if (targets) {
+      for (const id of targets.topicIds ?? []) {
+        if ((map[`topic:${id}`] ?? []).includes(userId)) liked.add(`topic:${id}`)
+      }
+      for (const id of targets.replyIds ?? []) {
+        if ((map[`reply:${id}`] ?? []).includes(userId)) liked.add(`reply:${id}`)
+      }
+      return liked
+    }
+    for (const [key, users] of Object.entries(map)) {
+      if (users.includes(userId)) liked.add(key)
+    }
+    return liked
+  }
+
+  const uid = await resolveSupabaseUserId()
+  if (!uid) return liked
+
+  type LikeRow = { target_type: ForumItemType; target_id: string }
+
+  if (targets) {
+    const topicIds = Array.from(new Set((targets.topicIds ?? []).filter(isUuid)))
+    const replyIds = Array.from(new Set((targets.replyIds ?? []).filter(isUuid)))
+    if (!topicIds.length && !replyIds.length) return liked
+
+    const [tRes, rRes] = await Promise.all([
+      topicIds.length
+        ? supabase
+            .from('forum_likes')
+            .select('target_type, target_id')
+            .eq('user_id', uid)
+            .eq('target_type', 'topic')
+            .in('target_id', topicIds)
+        : Promise.resolve({ data: [] as LikeRow[], error: null }),
+      replyIds.length
+        ? supabase
+            .from('forum_likes')
+            .select('target_type, target_id')
+            .eq('user_id', uid)
+            .eq('target_type', 'reply')
+            .in('target_id', replyIds)
+        : Promise.resolve({ data: [] as LikeRow[], error: null }),
+    ])
+    fail(tRes.error)
+    fail(rRes.error)
+    for (const row of [...((tRes.data ?? []) as LikeRow[]), ...((rRes.data ?? []) as LikeRow[])]) {
+      liked.add(`${row.target_type}:${row.target_id}`)
+    }
+    return liked
+  }
+
+  const { data, error } = await supabase
+    .from('forum_likes')
+    .select('target_type, target_id')
+    .eq('user_id', uid)
+  fail(error)
+  for (const row of (data ?? []) as LikeRow[]) {
+    liked.add(`${row.target_type}:${row.target_id}`)
+  }
+  return liked
 }
 
 export async function toggleForumLike(
   userId: string,
-  targetType: 'topic' | 'reply',
+  targetType: ForumItemType,
   targetId: string,
-  baseCount = 0,
+  demoBaseCount = 0,
 ): Promise<{ liked: boolean; count: number }> {
-  await demoDelay(100)
-  const key = `${targetType}:${targetId}`
-  const map = getLikesMap()
-  const current = map[key] ?? []
-  const exists = current.includes(userId)
-  const next = exists ? current.filter((u) => u !== userId) : [...current, userId]
-  map[key] = next
-  demoStore.set('forum_likes', map)
-  return { liked: !exists, count: baseCount + next.length }
+  if (!supabase) {
+    await demoDelay(100)
+    const key = `${targetType}:${targetId}`
+    const map = getLikesMap()
+    const current = map[key] ?? []
+    const exists = current.includes(userId)
+    const next = exists ? current.filter((u) => u !== userId) : [...current, userId]
+    map[key] = next
+    demoStore.set('forum_likes', map)
+    return { liked: !exists, count: demoBaseCount + next.length }
+  }
+
+  await resolveSupabaseUserId({ required: true })
+  if (!isUuid(targetId)) {
+    throw new Error('Geçersiz içerik kimliği.')
+  }
+  const { data, error } = await supabase.rpc('toggle_forum_like', {
+    p_target_type: targetType,
+    p_target_id: targetId,
+  })
+  fail(error)
+
+  const payload = data as { liked?: boolean; like_count?: number } | null
+  return {
+    liked: Boolean(payload?.liked),
+    count: Math.max(0, Number(payload?.like_count ?? 0)),
+  }
 }
 
 // ---------------------------------------------------------------
 // Testler & Etkileşimli Test Motoru
 // ---------------------------------------------------------------
 export async function getQuizzes({ limit, query, categorySlug }: ListOptions = {}): Promise<Quiz[]> {
+  const hasRawQuery = Boolean(query && query.trim())
+  const cleanQuery = query ? sanitizeSearchTerm(query) : ''
+  if (hasRawQuery && !cleanQuery) return []
+
   if (!supabase) {
     await demoDelay()
     let list = getMergedDemoQuizzes()
     if (categorySlug) list = list.filter((q) => q.category?.slug === categorySlug)
-    if (query) list = list.filter((q) => matches([q.title, q.description, q.grade, q.category?.name], query))
+    if (cleanQuery) list = list.filter((q) => matches([q.title, q.description, q.grade, q.category?.name], cleanQuery))
     return limit ? list.slice(0, limit) : list
   }
   let q = supabase
@@ -1488,7 +1882,7 @@ export async function getQuizzes({ limit, query, categorySlug }: ListOptions = {
     .eq('is_published', true)
     .order('created_at', { ascending: false })
   if (categorySlug) q = q.eq('category.slug', categorySlug)
-  if (query) q = q.ilike('title', `%${query}%`)
+  if (cleanQuery) q = q.ilike('title', `%${cleanQuery}%`)
   if (limit) q = q.limit(limit)
   const { data, error } = await q
   fail(error)
@@ -1678,8 +2072,16 @@ export async function deleteQuiz(quizId: string): Promise<void> {
     }
     return
   }
-  const { error } = await supabase.from('quizzes').delete().eq('id', quizId)
+  const { data, error } = await supabase
+    .from('quizzes')
+    .delete()
+    .eq('id', quizId)
+    .select('id')
+    .maybeSingle()
   fail(error)
+  if (!data) {
+    throw new Error('Test silinemedi veya bu işlem için yetkiniz yok.')
+  }
 }
 
 export async function submitQuiz(
@@ -1787,11 +2189,19 @@ function normalizeBookRow(row: Partial<Book> & { id: string; title: string }): B
 }
 
 export async function getBooks({ limit, query, categorySlug }: ListOptions = {}): Promise<Book[]> {
+  const hasRawQuery = Boolean(query && query.trim())
+  const cleanQuery = query ? sanitizeSearchTerm(query) : ''
+  if (hasRawQuery && !cleanQuery) return []
+
   if (!supabase) {
     await demoDelay()
     let list = getMergedDemoBooks().filter((b) => b.is_published)
     if (categorySlug) list = list.filter((b) => b.category?.slug === categorySlug)
-    if (query) list = list.filter((b) => matches([b.title, b.author, b.description, b.publisher, b.grade, b.category?.name], query))
+    if (cleanQuery) {
+      list = list.filter((b) =>
+        matches([b.title, b.author, b.description, b.publisher, b.grade, b.category?.name], cleanQuery),
+      )
+    }
     return limit ? list.slice(0, limit) : list
   }
   let q = supabase
@@ -1800,7 +2210,7 @@ export async function getBooks({ limit, query, categorySlug }: ListOptions = {})
     .eq('is_published', true)
     .order('created_at', { ascending: false })
   if (categorySlug) q = q.eq('category.slug', categorySlug)
-  if (query) q = q.or(`title.ilike.%${query}%,author.ilike.%${query}%`)
+  if (cleanQuery) q = q.or(`title.ilike.%${cleanQuery}%,author.ilike.%${cleanQuery}%`)
   if (limit) q = q.limit(limit)
   const { data, error } = await q
   fail(error)
@@ -1999,24 +2409,27 @@ export async function deleteBook(bookId: string): Promise<void> {
     .from('books')
     .delete()
     .eq('id', bookId)
-    .select('cover_url, file_url')
+    .select('id, cover_url, file_url')
     .maybeSingle()
   fail(error)
-  if (data?.cover_url) void deleteUploadedFile(String(data.cover_url), { silent: true })
-  if (data?.file_url) void deleteUploadedFile(String(data.file_url), { silent: true })
+  if (!data) {
+    throw new Error('Kitap silinemedi veya bu işlem için yetkiniz yok.')
+  }
+  if (data.cover_url) void deleteUploadedFile(String(data.cover_url), { silent: true })
+  if (data.file_url) void deleteUploadedFile(String(data.file_url), { silent: true })
 }
 
 // ---------------------------------------------------------------
 // Arama
 // ---------------------------------------------------------------
-export async function searchAll(query: string): Promise<SearchResults> {
-  const q = query.trim().replace(/[%,()]/g, ' ')
+export async function searchAll(query: string, limitPerGroup?: number): Promise<SearchResults> {
+  const q = sanitizeSearchTerm(query)
   if (!q) return { contents: [], topics: [], quizzes: [], books: [] }
   const [contents, topics, quizzes, books] = await Promise.all([
-    getContents({ query: q, limit: 8 }),
-    getForumTopics({ query: q, limit: 8 }),
-    getQuizzes({ query: q, limit: 6 }),
-    getBooks({ query: q, limit: 6 }),
+    getContents({ query: q, limit: limitPerGroup ?? 8 }),
+    getForumTopics({ query: q, limit: limitPerGroup ?? 8 }),
+    getQuizzes({ query: q, limit: limitPerGroup ?? 6 }),
+    getBooks({ query: q, limit: limitPerGroup ?? 6 }),
   ])
   return { contents, topics, quizzes, books }
 }
@@ -2040,7 +2453,15 @@ export async function sendContactMessage(input: ContactInput, userId?: string | 
 // ---------------------------------------------------------------
 // Profil
 // ---------------------------------------------------------------
-export type ProfilePatch = Partial<Pick<Profile, 'full_name' | 'username' | 'bio' | 'school' | 'grade' | 'avatar_url'>>
+export type ProfilePatch = Partial<
+  Pick<Profile, 'full_name' | 'username' | 'bio' | 'school' | 'grade' | 'avatar_url' | 'requested_teacher'>
+>
+
+function isMissingRequestedTeacherColumn(error: { code?: string; message?: string } | null): boolean {
+  if (!error) return false
+  const msg = (error.message ?? '').toLowerCase()
+  return (error.code === 'PGRST204' || error.code === '42703') && msg.includes('requested_teacher')
+}
 
 export async function fetchProfile(userId: string): Promise<Profile | null> {
   if (!supabase) return null
@@ -2052,12 +2473,40 @@ export async function fetchProfile(userId: string): Promise<Profile | null> {
 export async function updateProfile(userId: string, patch: ProfilePatch): Promise<Profile | null> {
   if (!supabase) {
     await demoDelay(350)
-    const saved = demoStore.get<Record<string, ProfilePatch>>('profiles', {})
-    saved[userId] = { ...saved[userId], ...patch }
-    demoStore.set('profiles', saved)
+    const allSaved = demoStore.get<Record<string, ProfilePatch>>('profiles', {})
+    if (patch.username) {
+      const taken = mockProfiles.some(
+        (p) => p.id !== userId && (allSaved[p.id]?.username ?? p.username)?.toLowerCase() === patch.username?.toLowerCase(),
+      )
+      if (taken) throw new Error('Bu kullanıcı adı zaten alınmış.')
+    }
+    allSaved[userId] = { ...allSaved[userId], ...patch }
+    demoStore.set('profiles', allSaved)
     return null
   }
-  const { data, error } = await supabase.from('profiles').update(patch).eq('id', userId).select().single()
+
+  let effectivePatch: ProfilePatch = patch
+  let { data, error } = await supabase.from('profiles').update(effectivePatch).eq('id', userId).select().maybeSingle()
+
+  if (isMissingRequestedTeacherColumn(error) && 'requested_teacher' in effectivePatch) {
+    if (import.meta.env.DEV) {
+      console.warn('[Bi Ders!] profiles.requested_teacher sütunu bulunamadı; supabase/schema.sql dosyasını çalıştırın.')
+    }
+    const { requested_teacher: _ignored, ...rest } = effectivePatch
+    effectivePatch = rest
+    ;({ data, error } = await supabase.from('profiles').update(effectivePatch).eq('id', userId).select().maybeSingle())
+  }
+
+  if (!error && !data) {
+    const inserted = await supabase
+      .from('profiles')
+      .insert({ id: userId, ...effectivePatch })
+      .select()
+      .single()
+    data = inserted.data
+    error = inserted.error
+  }
+
   if (error?.code === '23505') throw new Error('Bu kullanıcı adı zaten alınmış.')
   fail(error)
   return data as Profile
@@ -2091,37 +2540,67 @@ function resolveFavoriteDemo(type: FavoriteItemType, id: string): Pick<FavoriteR
   }
 }
 
+function getDemoFavorites(userId: string) {
+  return demoStore.get(`favorites:${userId}`, mockFavorites.filter((f) => f.user_id === userId))
+}
+
 export async function getFavorites(userId: string): Promise<FavoriteResolved[]> {
   if (!supabase) {
     await demoDelay()
-    const favs = demoStore.get('favorites', mockFavorites.filter((f) => f.user_id === userId))
+    const favs = getDemoFavorites(userId)
     return favs.flatMap((f) => {
       const r = resolveFavoriteDemo(f.item_type, f.item_id)
       return r ? [{ ...f, ...r }] : []
     })
   }
+  const uid = await resolveSupabaseUserId()
+  if (!uid) return []
+
   const { data, error } = await supabase
     .from('favorites')
-    .select('*')
-    .eq('user_id', userId)
+    .select('id, user_id, item_type, item_id, created_at')
+    .eq('user_id', uid)
     .order('created_at', { ascending: false })
   fail(error)
   const favs = data ?? []
-  const idsOf = (t: FavoriteItemType) => favs.filter((f) => f.item_type === t).map((f) => f.item_id as string)
+  if (!favs.length) return []
+
+  const idsOf = (t: FavoriteItemType) =>
+    Array.from(new Set(favs.filter((f) => f.item_type === t).map((f) => String(f.item_id)).filter(isUuid)))
+  const contentIds = idsOf('content')
+  const bookIds = idsOf('book')
+  const quizIds = idsOf('quiz')
+  const topicIds = idsOf('forum_topic')
+
   const [c, b, q, t] = await Promise.all([
-    idsOf('content').length ? supabase.from('contents').select('id, title, slug').in('id', idsOf('content')) : { data: [] },
-    idsOf('book').length ? supabase.from('books').select('id, title, author').in('id', idsOf('book')) : { data: [] },
-    idsOf('quiz').length ? supabase.from('quizzes').select('id, title, slug').in('id', idsOf('quiz')) : { data: [] },
-    idsOf('forum_topic').length ? supabase.from('forum_topics').select('id, title').in('id', idsOf('forum_topic')) : { data: [] },
+    contentIds.length
+      ? supabase.from('contents').select('id, title, slug').in('id', contentIds)
+      : Promise.resolve({ data: [], error: null }),
+    bookIds.length
+      ? supabase.from('books').select('id, title, author').in('id', bookIds)
+      : Promise.resolve({ data: [], error: null }),
+    quizIds.length
+      ? supabase.from('quizzes').select('id, title, slug').in('id', quizIds)
+      : Promise.resolve({ data: [], error: null }),
+    topicIds.length
+      ? supabase.from('forum_topics').select('id, title, deletion_requested_at').in('id', topicIds)
+      : Promise.resolve({ data: [], error: null }),
   ])
-  type Row = { id: string; title: string; slug?: string; author?: string }
+  fail(c.error)
+  fail(b.error)
+  fail(q.error)
+  fail(t.error)
+
+  type Row = { id: string; title: string; slug?: string; author?: string; deletion_requested_at?: string | null }
   const lookup = new Map<string, Pick<FavoriteResolved, 'title' | 'href' | 'subtitle'>>()
   ;((c.data ?? []) as Row[]).forEach((r) => lookup.set(`content:${r.id}`, { title: r.title, href: `/dersler/${r.slug}`, subtitle: 'Ders' }))
   ;((b.data ?? []) as Row[]).forEach((r) =>
     lookup.set(`book:${r.id}`, { title: r.title, href: `/kitaplar/${r.slug ?? (slugify(r.title) || r.id)}`, subtitle: r.author }),
   )
   ;((q.data ?? []) as Row[]).forEach((r) => lookup.set(`quiz:${r.id}`, { title: r.title, href: `/testler/${r.id}`, subtitle: 'Test' }))
-  ;((t.data ?? []) as Row[]).forEach((r) => lookup.set(`forum_topic:${r.id}`, { title: r.title, href: `/forum/${r.id}`, subtitle: 'Forum' }))
+  ;((t.data ?? []) as Row[])
+    .filter((r) => !isPendingDeletion(r))
+    .forEach((r) => lookup.set(`forum_topic:${r.id}`, { title: r.title, href: `/forum/${r.id}`, subtitle: 'Forum' }))
   return favs.flatMap((f) => {
     const r = lookup.get(`${f.item_type}:${f.item_id}`)
     return r ? [{ ...(f as FavoriteResolved), ...r }] : []
@@ -2130,35 +2609,74 @@ export async function getFavorites(userId: string): Promise<FavoriteResolved[]> 
 
 export async function isFavorite(userId: string, type: FavoriteItemType, itemId: string): Promise<boolean> {
   if (!supabase) {
-    const favs = demoStore.get('favorites', mockFavorites.filter((f) => f.user_id === userId))
+    const favs = getDemoFavorites(userId)
     return favs.some((f) => f.item_type === type && f.item_id === itemId)
   }
-  const { count, error } = await supabase
+  if (!isUuid(itemId)) return false
+  const uid = await resolveSupabaseUserId()
+  if (!uid) return false
+
+  const { data, error } = await supabase
     .from('favorites')
-    .select('id', { count: 'exact', head: true })
-    .match({ user_id: userId, item_type: type, item_id: itemId })
+    .select('id')
+    .eq('user_id', uid)
+    .eq('item_type', type)
+    .eq('item_id', itemId)
+    .maybeSingle()
   fail(error)
-  return (count ?? 0) > 0
+  return Boolean(data)
 }
 
 export async function toggleFavorite(userId: string, type: FavoriteItemType, itemId: string): Promise<boolean> {
   if (!supabase) {
     await demoDelay(150)
-    const favs = demoStore.get('favorites', mockFavorites.filter((f) => f.user_id === userId))
+    const favs = getDemoFavorites(userId)
     const exists = favs.some((f) => f.item_type === type && f.item_id === itemId)
     const next = exists
       ? favs.filter((f) => !(f.item_type === type && f.item_id === itemId))
       : [{ id: crypto.randomUUID(), user_id: userId, item_type: type, item_id: itemId, created_at: new Date().toISOString() }, ...favs]
-    demoStore.set('favorites', next)
+    demoStore.set(`favorites:${userId}`, next)
     return !exists
   }
-  if (await isFavorite(userId, type, itemId)) {
-    const { error } = await supabase.from('favorites').delete().match({ user_id: userId, item_type: type, item_id: itemId })
-    fail(error)
+  if (!isUuid(itemId)) {
+    throw new Error('Geçersiz içerik kimliği.')
+  }
+  const uid = (await resolveSupabaseUserId({ required: true }))!
+
+  const { data: existing, error: lookupError } = await supabase
+    .from('favorites')
+    .select('id')
+    .eq('user_id', uid)
+    .eq('item_type', type)
+    .eq('item_id', itemId)
+    .maybeSingle()
+  fail(lookupError)
+
+  if (existing) {
+    const { data: deleted, error: delError } = await supabase
+      .from('favorites')
+      .delete()
+      .eq('id', existing.id)
+      .eq('user_id', uid)
+      .select('id')
+      .maybeSingle()
+    fail(delError)
+    if (!deleted && (await isFavorite(uid, type, itemId))) {
+      throw new Error('Favori kaldırılamadı. Lütfen tekrar deneyin.')
+    }
     return false
   }
-  const { error } = await supabase.from('favorites').insert({ user_id: userId, item_type: type, item_id: itemId })
-  fail(error)
+
+  const { data: inserted, error: insError } = await supabase
+    .from('favorites')
+    .insert({ user_id: uid, item_type: type, item_id: itemId })
+    .select('id')
+    .single()
+  if (insError?.code === '23505') return true
+  fail(insError)
+  if (!inserted) {
+    throw new Error('Favori kaydedilemedi. Lütfen tekrar deneyin.')
+  }
   return true
 }
 
@@ -2188,7 +2706,10 @@ export async function getQuizResults(userId: string): Promise<QuizResult[]> {
 export async function getAdminStats(): Promise<AdminStats> {
   if (!supabase) {
     await demoDelay()
-    const msgs = [...demoStore.get<ContactMessage[]>('messages', []), ...mockContactMessages]
+    const hiddenMsgs = new Set(demoStore.get<string[]>('messages_deleted', []))
+    const msgs = [...demoStore.get<ContactMessage[]>('messages', []), ...mockContactMessages].filter(
+      (m) => !hiddenMsgs.has(m.id),
+    )
     return {
       users: mockProfiles.length,
       contents: getMergedDemoContents().length + getMergedDemoResources().length,
@@ -2234,18 +2755,98 @@ export async function getAdminStats(): Promise<AdminStats> {
 export async function getContactMessages(): Promise<ContactMessage[]> {
   if (!supabase) {
     await demoDelay()
-    return [...demoStore.get<ContactMessage[]>('messages', []), ...mockContactMessages]
+    const hidden = new Set(demoStore.get<string[]>('messages_deleted', []))
+    return [...demoStore.get<ContactMessage[]>('messages', []), ...mockContactMessages].filter((m) => !hidden.has(m.id))
   }
   const { data, error } = await supabase.from('contact_messages').select('*').order('created_at', { ascending: false }).limit(50)
   fail(error)
   return (data ?? []) as ContactMessage[]
 }
 
+/** Yönetici: iletişim formu mesajını kalıcı olarak siler (RLS: contact_messages_delete_admin). */
+export async function deleteContactMessage(messageId: string): Promise<void> {
+  if (!supabase) {
+    await demoDelay(150)
+    const stored = demoStore.get<ContactMessage[]>('messages', [])
+    demoStore.set(
+      'messages',
+      stored.filter((m) => m.id !== messageId),
+    )
+    const hidden = demoStore.get<string[]>('messages_deleted', [])
+    if (!hidden.includes(messageId)) demoStore.set('messages_deleted', [...hidden, messageId])
+    return
+  }
+  const { data, error } = await supabase.from('contact_messages').delete().eq('id', messageId).select('id').maybeSingle()
+  fail(error)
+  if (!data) {
+    throw new Error('Mesaj silinemedi veya bu işlem için yetkiniz yok.')
+  }
+}
+
+/** Yönetici: öğretmenlik başvurusu bekleyen (role = student, requested_teacher = true) üyeler. */
+export async function getTeacherRequests(): Promise<Profile[]> {
+  if (!supabase) {
+    const all = await getAllProfiles()
+    return all.filter((p) => p.role === 'student' && p.requested_teacher)
+  }
+  const { data, error } = await supabase
+    .from('profiles')
+    .select('*')
+    .eq('role', 'student')
+    .eq('requested_teacher', true)
+    .order('created_at', { ascending: false })
+    .limit(200)
+  fail(error)
+  return (data ?? []) as Profile[]
+}
+
+/**
+ * Yönetici: öğretmenlik başvurusunu değerlendirir.
+ * - Onay: role = 'teacher', requested_teacher = false
+ * - Ret : requested_teacher = false (rol 'student' kalır)
+ */
+export async function reviewTeacherRequest(userId: string, approve: boolean): Promise<void> {
+  if (!supabase) {
+    await demoDelay(200)
+    const patches = demoStore.get<Record<string, ProfilePatch>>('profiles', {})
+    patches[userId] = { ...patches[userId], requested_teacher: false }
+    demoStore.set('profiles', patches)
+    if (approve) {
+      const roles = demoStore.get<Record<string, Role>>('roles', {})
+      roles[userId] = 'teacher'
+      demoStore.set('roles', roles)
+    }
+    return
+  }
+  const patch = approve ? { role: 'teacher' as Role, requested_teacher: false } : { requested_teacher: false }
+  const { data, error } = await supabase
+    .from('profiles')
+    .update(patch)
+    .eq('id', userId)
+    .eq('role', 'student')
+    .select('id')
+    .maybeSingle()
+  fail(error)
+  if (!data) {
+    throw new Error('Başvuru güncellenemedi; kullanıcı bulunamadı, zaten değerlendirilmiş veya yetkiniz yok.')
+  }
+}
+
 export async function getAllProfiles(): Promise<Profile[]> {
   if (!supabase) {
     await demoDelay()
     const roles = demoStore.get<Record<string, Role>>('roles', {})
-    return mockProfiles.map((p) => ({ ...p, role: roles[p.id] ?? p.role }))
+    const patches = demoStore.get<Record<string, ProfilePatch>>('profiles', {})
+    return mockProfiles.map((p) => {
+      const nextRole = roles[p.id] ?? p.role
+      const patched = patches[p.id] ?? {}
+      return {
+        ...p,
+        ...patched,
+        role: nextRole,
+        requested_teacher: nextRole === 'student' ? Boolean(patched.requested_teacher ?? p.requested_teacher) : false,
+      }
+    })
   }
   const { data, error } = await supabase.from('profiles').select('*').order('created_at', { ascending: false }).limit(100)
   fail(error)

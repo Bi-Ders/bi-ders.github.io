@@ -3,9 +3,10 @@ import { BookOpen, Eye, Search } from 'lucide-react'
 import { useAsync, usePageMeta } from '../hooks'
 import { getCategories, getContents } from '../services/api'
 import { contentTypeLabels, formatDate, formatNumber } from '../lib/utils'
-import { Avatar, Badge, CategoryTag, Chip, PageHeader } from '../components/ui/Display'
+import { Avatar, Badge, CategoryTag, PageHeader } from '../components/ui/Display'
 import { EmptyState, ErrorState, GridSkeleton } from '../components/ui/Feedback'
 import { Button } from '../components/ui/Button'
+import { SubjectFilterPopover } from '../components/ui/SubjectFilterPopover'
 
 export function LessonsPage() {
   usePageMeta('Dersler', 'Ücretsiz Türkçe konu anlatımları, ders notları ve sınav hazırlık içerikleri.')
@@ -30,7 +31,7 @@ export function LessonsPage() {
         title="Anlaşılır ders notları"
         description="Konu özetleri, örnek çözümler ve sınav ipuçları. Ders seçerek veya arayarak hemen başlayabilirsin."
       >
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
           <div className="relative w-full sm:max-w-xs">
             <Search className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-muted" aria-hidden />
             <input
@@ -42,16 +43,13 @@ export function LessonsPage() {
               className="input pl-10"
             />
           </div>
-          <div className="flex flex-wrap gap-2">
-            <Chip active={!categorySlug} onClick={() => setFilter('kategori', '')}>
-              Tümü
-            </Chip>
-            {(categories.data ?? []).map((c) => (
-              <Chip key={c.id} active={categorySlug === c.slug} onClick={() => setFilter('kategori', c.slug)}>
-                {c.name}
-              </Chip>
-            ))}
-          </div>
+          <SubjectFilterPopover
+            categories={categories.data ?? []}
+            loading={categories.loading}
+            value={categorySlug}
+            onChange={(slug) => setFilter('kategori', slug)}
+            className="self-start sm:self-auto"
+          />
         </div>
       </PageHeader>
 

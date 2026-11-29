@@ -417,17 +417,30 @@ function move(i, d) {
   render();
 }
 function render() {
-  const el = document.getElementById('list'); el.innerHTML = '';
+  const el = document.getElementById('list'); el.replaceChildren();
   items.forEach((item, idx) => {
     const isOk = checked && item.order === idx;
     const isBad = checked && item.order !== idx;
     const row = document.createElement('div');
     row.className = 'row' + (isOk ? ' ok' : isBad ? ' bad' : '');
-    row.innerHTML = '<div class="row-left"><span class="num">' + (idx + 1) + '</span><span>' + item.label + '</span>' + (checked ? '<span class="year">' + item.year + '</span>' : '') + '</div>';
+    const rowLeft = document.createElement('div');
+    rowLeft.className = 'row-left';
+    const num = document.createElement('span');
+    num.className = 'num';
+    num.textContent = String(idx + 1);
+    const lbl = document.createElement('span');
+    lbl.textContent = item.label;
+    rowLeft.append(num, lbl);
+    if (checked) {
+      const yr = document.createElement('span');
+      yr.className = 'year';
+      yr.textContent = item.year;
+      rowLeft.appendChild(yr);
+    }
     const arrows = document.createElement('div'); arrows.className = 'arrows';
-    const up = document.createElement('button'); up.className = 'arr'; up.textContent = '↑'; up.disabled = idx === 0; up.onclick = () => move(idx, -1);
-    const dn = document.createElement('button'); dn.className = 'arr'; dn.textContent = '↓'; dn.disabled = idx === items.length - 1; dn.onclick = () => move(idx, 1);
-    arrows.append(up, dn); row.appendChild(arrows); el.appendChild(row);
+    const up = document.createElement('button'); up.type = 'button'; up.className = 'arr'; up.textContent = '↑'; up.disabled = idx === 0; up.onclick = () => move(idx, -1);
+    const dn = document.createElement('button'); dn.type = 'button'; dn.className = 'arr'; dn.textContent = '↓'; dn.disabled = idx === items.length - 1; dn.onclick = () => move(idx, 1);
+    arrows.append(up, dn); row.append(rowLeft, arrows); el.appendChild(row);
   });
 }
 document.getElementById('checkBtn').onclick = () => {

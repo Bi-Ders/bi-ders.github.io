@@ -1,7 +1,8 @@
 name = "biders-r2-upload"
 main = "src/index.ts"
 compatibility_date = "2026-11-21"
-workers_dev = true
+workers_dev = false
+routes = [{ pattern = "upload.biders.org", custom_domain = true }]
 
 [observability]
 enabled = true
@@ -28,8 +29,6 @@ binding = "BUCKET"
 bucket_name = "biders-media"
 jurisdiction = "eu"
 preview_bucket_name = "biders-media-preview"
-
-routes = [{ pattern = "upload.biders.org", custom_domain = true }]
 
 # Gizli ortam değişkenlerini (secrets) Wrangler ile tanımlayın:
 #   npx wrangler secret put SUPABASE_URL

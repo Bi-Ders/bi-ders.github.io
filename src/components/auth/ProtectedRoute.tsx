@@ -12,10 +12,10 @@ import { ButtonLink } from '../ui/Button'
  * içindeki RLS politikalarıyla veritabanında sağlanır.
  */
 export function ProtectedRoute({ roles, children }: { roles?: Role[]; children: ReactNode }) {
-  const { user, role, loading } = useAuth()
+  const { user, role, loading, profileLoading } = useAuth()
   const location = useLocation()
 
-  if (loading) return <PageSpinner label="Oturum kontrol ediliyor…" />
+  if (loading || (user && profileLoading)) return <PageSpinner label="Oturum kontrol ediliyor…" />
 
   if (!user) {
     const next = encodeURIComponent(location.pathname + location.search)

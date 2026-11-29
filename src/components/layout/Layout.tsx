@@ -5,6 +5,7 @@ import { useAuth } from '../../context/AuthContext'
 import { Header } from './Header'
 import { Footer } from './Footer'
 import { AuthModal } from '../auth/AuthModal'
+import { ProfileOnboardingModal } from '../auth/ProfileOnboardingModal'
 
 export function Layout() {
   return (
@@ -20,6 +21,7 @@ export function Layout() {
       </main>
       <Footer />
       <AuthModal />
+      <ProfileOnboardingModal />
     </div>
   )
 }

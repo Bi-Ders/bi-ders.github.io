@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
   ArrowLeft,
@@ -23,8 +23,9 @@ import {
   deleteForumReply,
   deleteForumTopic,
   getForumTopic,
+  getUserForumLikes,
   isFavorite,
-  isForumItemLiked,
+  requestForumDeletion,
   subscribeForumReplies,
   toggleFavorite,
   toggleForumLike,
@@ -39,12 +40,16 @@ import { Alert, EmptyState, ErrorState, Skeleton } from '../components/ui/Feedba
 export function ForumDetailPage() {
   const { id = '' } = useParams()
   const navigate = useNavigate()
-  const { user, profile, isStaff, openAuth } = useAuth()
+  const { user, profile, isStaff, isAdmin, openAuth } = useAuth()
+  /** Onaylı öğretmen (yönetici değil): silme işlemi gizli silme talebine dönüşür */
+  const isTeacherModerator = isStaff && !isAdmin
   const { data, error, loading, reload, setData } = useAsync(() => getForumTopic(id), [id])
 
   const [fav, setFav] = useState(false)
   const [favBusy, setFavBusy] = useState(false)
-  const [likeOverrides, setLikeOverrides] = useState<Record<string, { liked: boolean; count: number }>>({})
+  const [likedKeys, setLikedKeys] = useState<Set<string>>(() => new Set())
+  const [likeBusyKey, setLikeBusyKey] = useState<string | null>(null)
+  const [topicActionError, setTopicActionError] = useState<string | null>(null)
 
   const [replyBody, setReplyBody] = useState('')
   const [replyBusy, setReplyBusy] = useState(false)
@@ -53,8 +58,12 @@ export function ForumDetailPage() {
   const [modBusy, setModBusy] = useState<string | null>(null)
   const [modMessage, setModMessage] = useState<string | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [confirmReplyId, setConfirmReplyId] = useState<string | null>(null)
+  const [replyBusyId, setReplyBusyId] = useState<string | null>(null)
+  const [replyActionError, setReplyActionError] = useState<string | null>(null)
 
   const topicId = data?.topic.id ?? null
+  const replyIdsKey = useMemo(() => (data?.replies ?? []).map((r) => r.id).join(','), [data?.replies])
 
   usePageMeta(data?.topic.title ?? 'Forum Konusu')
 
@@ -101,39 +110,58 @@ export function ForumDetailPage() {
 
   useEffect(() => {
     let active = true
-    if (!user || !data) {
+    if (!user?.id || !topicId) {
       Promise.resolve().then(() => active && setFav(false))
       return () => {
         active = false
       }
     }
-    isFavorite(user.id, 'forum_topic', data.topic.id)
+    isFavorite(user.id, 'forum_topic', topicId)
       .then((res) => active && setFav(res))
       .catch(() => undefined)
     return () => {
       active = false
     }
-  }, [user, data])
+  }, [user?.id, topicId])
+
+  useEffect(() => {
+    let active = true
+    if (!user?.id || !topicId) {
+      Promise.resolve().then(() => active && setLikedKeys(new Set()))
+      return () => {
+        active = false
+      }
+    }
+    const replyIds = replyIdsKey ? replyIdsKey.split(',') : []
+    getUserForumLikes(user.id, { topicIds: [topicId], replyIds })
+      .then((res) => active && setLikedKeys(res))
+      .catch(() => undefined)
+    return () => {
+      active = false
+    }
+  }, [user?.id, topicId, replyIdsKey])
 
   const topicLikeState = data
-    ? (likeOverrides[`topic:${data.topic.id}`] ?? {
-        liked: isForumItemLiked(user?.id, 'topic', data.topic.id),
+    ? {
+        liked: likedKeys.has(`topic:${data.topic.id}`),
         count: data.topic.like_count ?? 0,
-      })
+      }
     : { liked: false, count: 0 }
 
-  const getReplyLikeState = (replyId: string, defaultCount: number) =>
-    likeOverrides[`reply:${replyId}`] ?? {
-      liked: isForumItemLiked(user?.id, 'reply', replyId),
-      count: defaultCount,
-    }
+  const getReplyLikeState = (replyId: string, defaultCount: number) => ({
+    liked: likedKeys.has(`reply:${replyId}`),
+    count: defaultCount,
+  })
 
   const handleFavorite = async () => {
     if (!user) return openAuth('login')
-    if (!data) return
+    if (!data || favBusy) return
     setFavBusy(true)
+    setTopicActionError(null)
     try {
       setFav(await toggleFavorite(user.id, 'forum_topic', data.topic.id))
+    } catch (err) {
+      setTopicActionError((err as Error).message)
     } finally {
       setFavBusy(false)
     }
@@ -142,17 +170,60 @@ export function ForumDetailPage() {
   const handleTopicLike = async () => {
     if (!user) return openAuth('login')
     if (!data) return
-    const baseWithoutUser = Math.max(0, topicLikeState.count - (topicLikeState.liked ? 1 : 0))
-    const res = await toggleForumLike(user.id, 'topic', data.topic.id, baseWithoutUser)
-    setLikeOverrides((prev) => ({ ...prev, [`topic:${data.topic.id}`]: res }))
+    const key = `topic:${data.topic.id}`
+    if (likeBusyKey === key) return
+    setLikeBusyKey(key)
+    setTopicActionError(null)
+    try {
+      const baseWithoutUser = Math.max(0, topicLikeState.count - (topicLikeState.liked ? 1 : 0))
+      const res = await toggleForumLike(user.id, 'topic', data.topic.id, baseWithoutUser)
+      setLikedKeys((prev) => {
+        const next = new Set(prev)
+        if (res.liked) next.add(key)
+        else next.delete(key)
+        return next
+      })
+      setData((prev) =>
+        prev && prev.topic.id === data.topic.id
+          ? { ...prev, topic: { ...prev.topic, like_count: res.count } }
+          : prev,
+      )
+    } catch (err) {
+      setTopicActionError((err as Error).message)
+    } finally {
+      setLikeBusyKey(null)
+    }
   }
 
   const handleReplyLike = async (replyId: string, defaultCount: number) => {
     if (!user) return openAuth('login')
-    const current = getReplyLikeState(replyId, defaultCount)
-    const baseWithoutUser = Math.max(0, current.count - (current.liked ? 1 : 0))
-    const res = await toggleForumLike(user.id, 'reply', replyId, baseWithoutUser)
-    setLikeOverrides((prev) => ({ ...prev, [`reply:${replyId}`]: res }))
+    const key = `reply:${replyId}`
+    if (likeBusyKey === key) return
+    setLikeBusyKey(key)
+    setReplyActionError(null)
+    try {
+      const current = getReplyLikeState(replyId, defaultCount)
+      const baseWithoutUser = Math.max(0, current.count - (current.liked ? 1 : 0))
+      const res = await toggleForumLike(user.id, 'reply', replyId, baseWithoutUser)
+      setLikedKeys((prev) => {
+        const next = new Set(prev)
+        if (res.liked) next.add(key)
+        else next.delete(key)
+        return next
+      })
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              replies: prev.replies.map((r) => (r.id === replyId ? { ...r, like_count: res.count } : r)),
+            }
+          : prev,
+      )
+    } catch (err) {
+      setReplyActionError((err as Error).message)
+    } finally {
+      setLikeBusyKey(null)
+    }
   }
 
   const handleReplySubmit = async (e: FormEvent) => {
@@ -214,10 +285,15 @@ export function ForumDetailPage() {
   }
 
   const handleDeleteTopic = async () => {
-    if (!data || !isStaff) return
+    if (!data || !isStaff || !user) return
     setModBusy('delete')
     try {
-      await deleteForumTopic(data.topic.id)
+      if (isAdmin) {
+        await deleteForumTopic(data.topic.id)
+      } else {
+        // Öğretmen: kalıcı silme yok; konu gizlenir ve yönetici onayına gönderilir.
+        await requestForumDeletion('topic', data.topic.id, user.id)
+      }
       navigate('/forum', { replace: true })
     } catch (err) {
       setModMessage((err as Error).message)
@@ -243,8 +319,23 @@ export function ForumDetailPage() {
   }
 
   const handleDeleteReply = async (replyId: string) => {
-    if (!data) return
-    await deleteForumReply(replyId)
+    if (!data || !user) return
+    setReplyBusyId(replyId)
+    setReplyActionError(null)
+    try {
+      if (isTeacherModerator) {
+        // Öğretmen: yorum gizlenir, kalıcı silme yönetici onayına kalır.
+        await requestForumDeletion('reply', replyId, user.id)
+      } else {
+        await deleteForumReply(replyId)
+      }
+    } catch (err) {
+      setReplyActionError((err as Error).message)
+      return
+    } finally {
+      setReplyBusyId(null)
+      setConfirmReplyId(null)
+    }
     setData((prev) => {
       if (!prev || !prev.replies.some((r) => r.id === replyId)) return prev
       const nextReplies = prev.replies.filter((r) => r.id !== replyId)
@@ -350,7 +441,9 @@ export function ForumDetailPage() {
                 </Button>
               ) : (
                 <div className="inline-flex items-center gap-1.5 rounded-xl border border-danger/40 bg-danger-soft px-2.5 py-1">
-                  <span className="text-xs font-bold text-danger">Emin misin?</span>
+                  <span className="text-xs font-bold text-danger">
+                    {isTeacherModerator ? 'Emin misin? Konu gizlenip yönetici onayına gönderilecek.' : 'Emin misin? Konu kalıcı silinecek.'}
+                  </span>
                   <Button
                     size="sm"
                     variant="danger"
@@ -373,8 +466,20 @@ export function ForumDetailPage() {
             </div>
           </div>
 
+          {isTeacherModerator && (
+            <p className="mt-2.5 text-xs text-muted">
+              Sildiğin konu ve yorumlar forumdan anında gizlenir; kalıcı silme yönetici onayından sonra yapılır.
+            </p>
+          )}
           {modMessage && <p className="mt-2.5 text-xs font-semibold text-brand-dark">{modMessage}</p>}
         </div>
+      )}
+
+      {isAdmin && topic.deletion_requested_at && (
+        <Alert tone="warning" className="mt-5">
+          Bu konu bir öğretmen tarafından silinmek üzere işaretlendi ve kullanıcılardan gizlendi. Kalıcı silme veya geri
+          yükleme için Yönetim Paneli → “Silinmesi Beklenen Forum İçerikleri” sekmesini kullan.
+        </Alert>
       )}
 
       {/* Konu Gövdesi */}
@@ -403,6 +508,7 @@ export function ForumDetailPage() {
             <Button
               variant={topicLikeState.liked ? 'primary' : 'secondary'}
               size="sm"
+              loading={likeBusyKey === `topic:${topic.id}`}
               onClick={() => void handleTopicLike()}
               aria-pressed={topicLikeState.liked}
               icon={<ThumbsUp className={cn('size-4', topicLikeState.liked && 'fill-current')} aria-hidden />}
@@ -422,6 +528,12 @@ export function ForumDetailPage() {
             </Button>
           </div>
         </div>
+
+        {topicActionError && (
+          <Alert tone="error" className="mt-4">
+            {topicActionError}
+          </Alert>
+        )}
 
         <h1 className="mt-4 text-2xl leading-snug font-extrabold sm:text-3xl">{topic.title}</h1>
 
@@ -460,6 +572,7 @@ export function ForumDetailPage() {
           />
         ) : (
           <div className="mt-4 space-y-4">
+            {replyActionError && <Alert tone="error">{replyActionError}</Alert>}
             {replies.map((r) => {
               const likeState = getReplyLikeState(r.id, r.like_count ?? 0)
               const canDeleteReply = Boolean(user && (isStaff || r.author_id === user.id))
@@ -488,10 +601,11 @@ export function ForumDetailPage() {
                   <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-line/70 pt-3">
                     <button
                       type="button"
+                      disabled={likeBusyKey === `reply:${r.id}`}
                       onClick={() => void handleReplyLike(r.id, r.like_count ?? 0)}
                       aria-pressed={likeState.liked}
                       className={cn(
-                        'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold transition',
+                        'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold transition disabled:opacity-60',
                         likeState.liked
                           ? 'border-brand bg-brand-soft text-brand-dark'
                           : 'border-line bg-card text-muted hover:border-ink hover:text-ink dark:hover:border-sun/60',
@@ -518,16 +632,38 @@ export function ForumDetailPage() {
                           {r.is_accepted ? 'Çözüm İşaretini Kaldır' : 'Çözüm Olarak İşaretle'}
                         </button>
                       )}
-                      {canDeleteReply && (
-                        <button
-                          type="button"
-                          onClick={() => void handleDeleteReply(r.id)}
-                          aria-label="Yorumu sil"
-                          className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-danger/80 hover:bg-danger-soft hover:text-danger"
-                        >
-                          <Trash2 className="size-3.5" aria-hidden /> Sil
-                        </button>
-                      )}
+                      {canDeleteReply &&
+                        (confirmReplyId === r.id ? (
+                          <span className="inline-flex items-center gap-1.5 rounded-lg border border-danger/40 bg-danger-soft px-2 py-0.5">
+                            <span className="text-xs font-bold text-danger">
+                              {isTeacherModerator ? 'Emin misin? Yorum gizlenip onaya gönderilecek.' : 'Emin misin?'}
+                            </span>
+                            <button
+                              type="button"
+                              disabled={replyBusyId === r.id}
+                              onClick={() => void handleDeleteReply(r.id)}
+                              className="rounded-md bg-danger px-2 py-0.5 text-xs font-bold text-white disabled:opacity-60"
+                            >
+                              {replyBusyId === r.id ? 'Siliniyor…' : 'Evet, Sil'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmReplyId(null)}
+                              className="rounded-md px-1.5 py-0.5 text-xs font-semibold text-muted hover:text-ink"
+                            >
+                              Vazgeç
+                            </button>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmReplyId(r.id)}
+                            aria-label="Yorumu sil"
+                            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-danger/80 hover:bg-danger-soft hover:text-danger"
+                          >
+                            <Trash2 className="size-3.5" aria-hidden /> Sil
+                          </button>
+                        ))}
                     </div>
                   </div>
                 </div>

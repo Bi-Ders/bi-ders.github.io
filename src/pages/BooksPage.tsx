@@ -6,9 +6,10 @@ import { useAsync, usePageMeta } from '../hooks'
 import { getBooks, getCategories, getFavorites, toggleFavorite } from '../services/api'
 import { detectPaymentProvider, formatPrice } from '../lib/utils'
 import { BookCover } from '../components/books/BookCover'
-import { Badge, CategoryTag, Chip, PageHeader } from '../components/ui/Display'
+import { Badge, CategoryTag, PageHeader } from '../components/ui/Display'
 import { Button, ButtonLink } from '../components/ui/Button'
-import { EmptyState, ErrorState, GridSkeleton } from '../components/ui/Feedback'
+import { Alert, EmptyState, ErrorState, GridSkeleton } from '../components/ui/Feedback'
+import { SubjectFilterPopover } from '../components/ui/SubjectFilterPopover'
 
 export function BooksPage() {
   usePageMeta(
@@ -20,13 +21,20 @@ export function BooksPage() {
   const categorySlug = params.get('kategori') ?? ''
   const query = params.get('ara') ?? ''
   const [savedIds, setSavedIds] = useState<Record<string, boolean>>({})
+  const [savingBookId, setSavingBookId] = useState<string | null>(null)
+  const [favError, setFavError] = useState<string | null>(null)
 
   const categories = useAsync(() => getCategories(), [])
   const books = useAsync(() => getBooks({ categorySlug: categorySlug || undefined, query: query || undefined }), [categorySlug, query])
 
   useEffect(() => {
-    if (!user) return
     let active = true
+    if (!user?.id) {
+      Promise.resolve().then(() => active && setSavedIds({}))
+      return () => {
+        active = false
+      }
+    }
     getFavorites(user.id)
       .then((favs) => {
         if (!active) return
@@ -40,7 +48,7 @@ export function BooksPage() {
     return () => {
       active = false
     }
-  }, [user])
+  }, [user?.id])
 
   const setFilter = (key: 'kategori' | 'ara', val: string) => {
     const next = new URLSearchParams(params)
@@ -51,8 +59,17 @@ export function BooksPage() {
 
   const handleSave = async (bookId: string) => {
     if (!user) return openAuth('login')
-    const next = await toggleFavorite(user.id, 'book', bookId)
-    setSavedIds((s) => ({ ...s, [bookId]: next }))
+    if (savingBookId === bookId) return
+    setSavingBookId(bookId)
+    setFavError(null)
+    try {
+      const next = await toggleFavorite(user.id, 'book', bookId)
+      setSavedIds((s) => ({ ...s, [bookId]: next }))
+    } catch (err) {
+      setFavError((err as Error).message)
+    } finally {
+      setSavingBookId(null)
+    }
   }
 
   return (
@@ -62,7 +79,7 @@ export function BooksPage() {
         title="Kitaplar ve kaynaklar"
         description="Konu anlatım kitapları, soru bankaları, formül defterleri ve açıklamalı klasikler. Örnek sayfaları PDF olarak incele, beğendiklerini güvenle edin."
       >
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
           <div className="relative w-full sm:max-w-xs">
             <Search className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-muted" aria-hidden />
             <input
@@ -74,20 +91,22 @@ export function BooksPage() {
               className="input pl-10"
             />
           </div>
-          <div className="flex flex-wrap gap-2">
-            <Chip active={!categorySlug} onClick={() => setFilter('kategori', '')}>
-              Tümü
-            </Chip>
-            {(categories.data ?? []).map((c) => (
-              <Chip key={c.id} active={categorySlug === c.slug} onClick={() => setFilter('kategori', c.slug)}>
-                {c.name}
-              </Chip>
-            ))}
-          </div>
+          <SubjectFilterPopover
+            categories={categories.data ?? []}
+            loading={categories.loading}
+            value={categorySlug}
+            onChange={(slug) => setFilter('kategori', slug)}
+            className="self-start sm:self-auto"
+          />
         </div>
       </PageHeader>
 
       <section className="container-page py-10">
+        {favError && (
+          <Alert tone="error" className="mb-6">
+            {favError}
+          </Alert>
+        )}
         {books.loading ? (
           <GridSkeleton count={6} />
         ) : books.error ? (
@@ -176,7 +195,8 @@ export function BooksPage() {
                       <Button
                         size="sm"
                         variant={saved ? 'sun' : 'ghost'}
-                        onClick={() => handleSave(b.id)}
+                        loading={savingBookId === b.id}
+                        onClick={() => void handleSave(b.id)}
                         aria-label={saved ? 'Favorilerden çıkar' : 'Favorilere kaydet'}
                         icon={saved ? <BookmarkCheck className="size-4" /> : <Bookmark className="size-4" />}
                         className="px-2.5"

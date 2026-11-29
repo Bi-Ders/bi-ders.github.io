@@ -1,13 +1,14 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { CheckCircle2, Eye, Lock, MessageSquare, Pin, Plus, Search, ThumbsUp, X } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { useAsync, useLockBody, usePageMeta } from '../hooks'
-import { createForumTopic, getCategories, getForumTopics } from '../services/api'
-import { formatNumber, timeAgo } from '../lib/utils'
+import { createForumTopic, getCategories, getForumTopics, getUserForumLikes } from '../services/api'
+import { cn, formatNumber, timeAgo } from '../lib/utils'
 import { Avatar, Badge, CategoryTag, Chip, PageHeader } from '../components/ui/Display'
 import { Button } from '../components/ui/Button'
 import { Alert, EmptyState, ErrorState, RowSkeleton } from '../components/ui/Feedback'
+import { SubjectFilterPopover } from '../components/ui/SubjectFilterPopover'
 import type { Category } from '../types'
 
 type StatusFilter = '' | 'solved' | 'open'
@@ -27,6 +28,26 @@ export function ForumPage() {
     () => getForumTopics({ categorySlug: categorySlug || undefined, query: query || undefined }),
     [categorySlug, query],
   )
+  const [likedTopics, setLikedTopics] = useState<Set<string>>(() => new Set())
+
+  const topicIdsKey = useMemo(() => (topics.data ?? []).map((t) => t.id).join(','), [topics.data])
+
+  useEffect(() => {
+    let active = true
+    const ids = topicIdsKey ? topicIdsKey.split(',') : []
+    if (!user?.id || !ids.length) {
+      Promise.resolve().then(() => active && setLikedTopics(new Set()))
+      return () => {
+        active = false
+      }
+    }
+    getUserForumLikes(user.id, { topicIds: ids })
+      .then((res) => active && setLikedTopics(res))
+      .catch(() => undefined)
+    return () => {
+      active = false
+    }
+  }, [user?.id, topicIdsKey])
 
   const setFilter = (key: 'kategori' | 'ara' | 'durum', val: string) => {
     const next = new URLSearchParams(params)
@@ -60,9 +81,9 @@ export function ForumPage() {
           </Button>
         }
       >
-        <div className="space-y-4">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="relative w-full sm:max-w-xs">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+            <div className="relative w-full sm:w-72">
               <Search className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-muted" aria-hidden />
               <input
                 type="search"
@@ -74,28 +95,25 @@ export function ForumPage() {
               />
             </div>
 
-            <div className="flex flex-wrap gap-2" role="group" aria-label="Durum filtresi">
-              <Chip active={!status} onClick={() => setFilter('durum', '')}>
-                Tümü
-              </Chip>
-              <Chip active={status === 'open'} onClick={() => setFilter('durum', 'open')}>
-                Çözüm Bekleyenler
-              </Chip>
-              <Chip active={status === 'solved'} onClick={() => setFilter('durum', 'solved')}>
-                <CheckCircle2 className="size-3.5" aria-hidden /> Çözülenler
-              </Chip>
-            </div>
+            <SubjectFilterPopover
+              categories={categories.data ?? []}
+              loading={categories.loading}
+              value={categorySlug}
+              onChange={(slug) => setFilter('kategori', slug)}
+              className="self-start sm:self-auto"
+            />
           </div>
 
-          <div className="flex flex-wrap gap-2">
-            <Chip active={!categorySlug} onClick={() => setFilter('kategori', '')}>
-              Tüm Dersler
+          <div className="flex flex-wrap gap-2" role="group" aria-label="Durum filtresi">
+            <Chip active={!status} onClick={() => setFilter('durum', '')}>
+              Tümü
             </Chip>
-            {(categories.data ?? []).map((c) => (
-              <Chip key={c.id} active={categorySlug === c.slug} onClick={() => setFilter('kategori', c.slug)}>
-                {c.name}
-              </Chip>
-            ))}
+            <Chip active={status === 'open'} onClick={() => setFilter('durum', 'open')}>
+              Çözüm Bekleyenler
+            </Chip>
+            <Chip active={status === 'solved'} onClick={() => setFilter('durum', 'solved')}>
+              <CheckCircle2 className="size-3.5" aria-hidden /> Çözülenler
+            </Chip>
           </div>
         </div>
       </PageHeader>
@@ -167,8 +185,17 @@ export function ForumPage() {
                   <span className="inline-flex items-center gap-1 rounded-lg bg-paper-deep px-2.5 py-1.5 text-ink">
                     <MessageSquare className="size-3.5" aria-hidden /> {t.reply_count}
                   </span>
-                  <span className="inline-flex items-center gap-1">
-                    <ThumbsUp className="size-3.5" aria-hidden /> {formatNumber(t.like_count ?? 0)}
+                  <span
+                    className={cn(
+                      'inline-flex items-center gap-1',
+                      likedTopics.has(`topic:${t.id}`) && 'text-brand-dark',
+                    )}
+                  >
+                    <ThumbsUp
+                      className={cn('size-3.5', likedTopics.has(`topic:${t.id}`) && 'fill-current')}
+                      aria-hidden
+                    />{' '}
+                    {formatNumber(t.like_count ?? 0)}
                   </span>
                   <span className="inline-flex items-center gap-1">
                     <Eye className="size-3.5" aria-hidden /> {formatNumber(t.view_count)}
