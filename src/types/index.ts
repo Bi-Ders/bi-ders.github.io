@@ -46,6 +46,7 @@ export type Content = {
   video_url: string | null
   tags: string[]
   view_count: number
+  download_count?: number
   published_at: string | null
   created_at: string
   author?: AuthorSummary | null

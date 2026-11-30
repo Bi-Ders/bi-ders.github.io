@@ -14,7 +14,7 @@ import {
 } from 'lucide-react'
 import { siteConfig } from '../config/site'
 import { useAsync, useLockBody, usePageMeta } from '../hooks'
-import { getCategories, getModuleResources, recordResourceDownload } from '../services/api'
+import { getCategories, getModuleResources, incrementResourceDownloads } from '../services/api'
 import {
   formatDate,
   formatNumber,
@@ -171,6 +171,21 @@ export function ResourceModulePage({ module }: { module: ResourceModuleKey }) {
   const clearFilters = () => setParams({}, { replace: true })
   const hasFilters = Boolean(grade || categorySlug || unit || query)
 
+  const bumpDownloadCount = (resource: ModuleResource) => {
+    setDownloadCounts((prev) => ({
+      ...prev,
+      [resource.id]: Math.max(prev[resource.id] ?? 0, resource.download_count) + 1,
+    }))
+    void incrementResourceDownloads(resource.id).then((serverCount) => {
+      if (typeof serverCount === 'number' && serverCount > 0) {
+        setDownloadCounts((prev) => ({
+          ...prev,
+          [resource.id]: Math.max(prev[resource.id] ?? 0, serverCount),
+        }))
+      }
+    })
+  }
+
   const handleDownload = (resource: ModuleResource) => {
     const safeDocDataUrlRe =
       /^data:(application\/vnd\.openxmlformats-officedocument\.(presentationml\.presentation|wordprocessingml\.document)|application\/zip);base64,[A-Za-z0-9+/=\s]+$/i
@@ -183,9 +198,7 @@ export function ResourceModulePage({ module }: { module: ResourceModuleKey }) {
           setToast('Güvensiz dosya bağlantısı engellendi.')
           return
         }
-        const currentCount = downloadCounts[resource.id] ?? resource.download_count
-        const nextCount = recordResourceDownload(resource.id, currentCount)
-        setDownloadCounts((prev) => ({ ...prev, [resource.id]: nextCount }))
+        bumpDownloadCount(resource)
 
         const ext = resource.format.toLowerCase()
         const a = document.createElement('a')
@@ -200,16 +213,12 @@ export function ResourceModulePage({ module }: { module: ResourceModuleKey }) {
           setToast('Güvensiz dosya bağlantısı engellendi.')
           return
         }
-        const currentCount = downloadCounts[resource.id] ?? resource.download_count
-        const nextCount = recordResourceDownload(resource.id, currentCount)
-        setDownloadCounts((prev) => ({ ...prev, [resource.id]: nextCount }))
+        bumpDownloadCount(resource)
 
         window.open(safeUrl, '_blank', 'noopener,noreferrer')
       }
     } else {
-      const currentCount = downloadCounts[resource.id] ?? resource.download_count
-      const nextCount = recordResourceDownload(resource.id, currentCount)
-      setDownloadCounts((prev) => ({ ...prev, [resource.id]: nextCount }))
+      bumpDownloadCount(resource)
 
       const html = buildPrintableHtml(resource, modConfig.label)
       const blob = new Blob([html], { type: 'text/html;charset=utf-8' })
@@ -354,7 +363,7 @@ export function ResourceModulePage({ module }: { module: ResourceModuleKey }) {
         ) : (
           <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
             {resources.data.items.map((item) => {
-              const dlCount = downloadCounts[item.id] ?? item.download_count
+              const dlCount = Math.max(downloadCounts[item.id] ?? 0, item.download_count)
               const safeGradient = sanitizeCardGradient(item.gradient, modConfig.gradient)
               return (
                 <article key={item.id} className="card card-hover flex flex-col overflow-hidden">
@@ -435,7 +444,7 @@ export function ResourceModulePage({ module }: { module: ResourceModuleKey }) {
           resource={previewItem}
           moduleLabel={modConfig.label}
           unitMetric={meta.unitMetric}
-          downloadCount={downloadCounts[previewItem.id] ?? previewItem.download_count}
+          downloadCount={Math.max(downloadCounts[previewItem.id] ?? 0, previewItem.download_count)}
           onClose={() => setPreviewItem(null)}
           onDownload={() => handleDownload(previewItem)}
         />

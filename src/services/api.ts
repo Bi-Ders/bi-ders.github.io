@@ -632,14 +632,9 @@ function getMergedDemoContents(): Content[] {
 function getMergedDemoResources(): ModuleResource[] {
   const added = demoStore.get<ModuleResource[]>('custom_resources', [])
   const deleted = new Set(demoStore.get<string[]>('deleted_resources', []))
-  const downloadOffsets = demoStore.get<Record<string, number>>('resource_downloads', {})
 
   return [...added, ...mockModuleResources]
     .filter((r) => !deleted.has(r.id))
-    .map((r) => ({
-      ...r,
-      download_count: r.download_count + (downloadOffsets[r.id] ?? 0),
-    }))
     .sort((a, b) => b.published_at.localeCompare(a.published_at))
 }
 
@@ -814,7 +809,7 @@ function contentRowToModuleResource(row: Content, fallbackModule?: ResourceModul
     format,
     file_size: fileSize,
     page_count: pageCount,
-    download_count: row.view_count ?? 0,
+    download_count: row.download_count ?? row.view_count ?? 0,
     gradient: MODULE_GRADIENTS[mod],
     file_url: row.file_url ?? null,
     preview_sections: previewSections,
@@ -1232,19 +1227,20 @@ export async function deleteModuleResource(resourceId: string): Promise<void> {
   if (data.cover_url) void deleteUploadedFile(String(data.cover_url), { silent: true })
 }
 
-export function recordResourceDownload(resourceId: string, currentCount?: number): number {
-  if (supabase) {
-    if (isUuid(resourceId)) {
-      void supabase.rpc('increment_view', { p_table: 'contents', p_id: resourceId })
-    }
-    return (currentCount ?? 0) + 1
+export async function incrementResourceDownloads(resourceId: string): Promise<number | null> {
+  if (!supabase || !isUuid(resourceId)) {
+    return null
   }
-  const offsets = demoStore.get<Record<string, number>>('resource_downloads', {})
-  offsets[resourceId] = (offsets[resourceId] ?? 0) + 1
-  demoStore.set('resource_downloads', offsets)
-  const custom = demoStore.get<ModuleResource[]>('custom_resources', [])
-  const base = [...custom, ...mockModuleResources].find((r) => r.id === resourceId)?.download_count ?? 0
-  return base + offsets[resourceId]!
+  const { data, error } = await supabase.rpc('increment_resource_downloads', {
+    resource_id: resourceId,
+  })
+  if (error) {
+    if (import.meta.env.DEV) {
+      console.error('[Bi Ders! İndirme Sayacı Hatası]', error)
+    }
+    return null
+  }
+  return typeof data === 'number' ? data : null
 }
 
 // ---------------------------------------------------------------

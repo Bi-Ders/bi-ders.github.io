@@ -12,7 +12,7 @@
 --    3. Tablolar ve ilişkiler (tüm FK + RLS + kısmi indeksler)
 --    4. Yardımcı fonksiyonlar (`private` şemasında, search_path sabit)
 --    5. Tetikleyiciler (yeni kullanıcı profili, sayaçlar, yetki korumaları)
---    6. RPC fonksiyonları (test gönderme / puanlama, görüntülenme sayacı)
+--    6. RPC fonksiyonları (test gönderme / puanlama, görüntülenme & indirme sayaçları)
 --    7. Row Level Security (RLS) politikaları (initPlan sarmalı, çakışmasız)
 --    8. Storage bucket'ları (DEVRE DIŞI / OPSİYONEL — Cloudflare R2 kullanılır)
 --    9. Başlangıç verileri (kategoriler)
@@ -144,6 +144,7 @@ create table if not exists public.contents (
   video_url     text constraint contents_video_url_safe_chk check (private.is_safe_storage_or_http_url(video_url)),
   tags          text[] not null default '{}',
   view_count    int not null default 0 check (view_count >= 0),
+  download_count int not null default 0 check (download_count >= 0),
   published_at  timestamptz,
   created_at    timestamptz not null default now(),
   updated_at    timestamptz not null default now(),
@@ -340,6 +341,7 @@ create index if not exists reports_resolved_by_idx on public.reports (resolved_b
 alter table public.profiles add column if not exists requested_teacher boolean not null default false;
 create index if not exists profiles_requested_teacher_idx on public.profiles (created_at desc) where requested_teacher and role = 'student';
 
+alter table public.contents      add column if not exists download_count int not null default 0;
 alter table public.forum_topics  add column if not exists deletion_requested_at timestamptz;
 alter table public.forum_topics  add column if not exists deletion_requested_by uuid;
 alter table public.forum_topics  add column if not exists like_count int not null default 0;
@@ -351,6 +353,14 @@ create index if not exists forum_replies_pending_deletion_idx on public.forum_re
 
 do $$
 begin
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'contents_download_count_nonneg_chk'
+       and conrelid = 'public.contents'::regclass
+  ) then
+    alter table public.contents
+      add constraint contents_download_count_nonneg_chk check (download_count >= 0);
+  end if;
   if not exists (
     select 1 from pg_constraint
      where conname = 'forum_topics_like_count_nonneg_chk'
@@ -368,6 +378,18 @@ begin
       add constraint forum_replies_like_count_nonneg_chk check (like_count >= 0);
   end if;
 end $$;
+
+update public.contents
+   set download_count = view_count
+ where download_count = 0
+   and view_count > 0
+   and tags && array[
+     'module:sunular',
+     'module:ders-notlari',
+     'module:yazililar',
+     'module:sinavlar',
+     'module:evraklar'
+   ];
 
 update public.profiles       set avatar_url   = null where avatar_url   is not null and not private.is_safe_storage_or_http_url(avatar_url);
 update public.contents       set cover_url    = null where cover_url    is not null and not private.is_safe_storage_or_http_url(cover_url);
@@ -835,8 +857,8 @@ create trigger forum_replies_cleanup_refs
   after delete on public.forum_replies
   for each row execute function private.cleanup_forum_reply_refs();
 
--- 5.7 İçerik alanlarını koruma (view_count, created_at, author_id, published_at manipülasyonu engeli)
--- Bilinçli olarak SECURITY INVOKER: increment_view (SECURITY DEFINER) çağrılarında is_service_context() true döner.
+-- 5.7 İçerik alanlarını koruma (view_count, download_count, created_at, author_id, published_at manipülasyonu engeli)
+-- Bilinçli olarak SECURITY INVOKER: increment_view / increment_resource_downloads (SECURITY DEFINER) çağrılarında is_service_context() true döner.
 create or replace function private.protect_content_fields()
 returns trigger
 language plpgsql
@@ -850,6 +872,7 @@ begin
 
   if tg_op = 'INSERT' then
     new.view_count := 0;
+    new.download_count := 0;
     new.created_at := now();
     if not private.is_admin() then
       new.author_id := (select auth.uid());
@@ -859,6 +882,7 @@ begin
   end if;
 
   if new.view_count is distinct from old.view_count
+     or new.download_count is distinct from old.download_count
      or new.created_at is distinct from old.created_at then
     raise exception 'Bu alanları değiştirme yetkiniz yok.' using errcode = '42501';
   end if;
@@ -1120,6 +1144,29 @@ $$;
 
 revoke all on function public.increment_view(text, uuid) from public;
 grant execute on function public.increment_view(text, uuid) to anon, authenticated;
+
+-- 6.2b Kaynak/materyal indirme sayacı (RLS'yi aşmadan güvenli atomik artış)
+create or replace function public.increment_resource_downloads(resource_id uuid)
+returns int
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_count int;
+begin
+  update public.contents
+     set download_count = download_count + 1
+   where id = resource_id
+     and status = 'published'
+  returning download_count into v_count;
+
+  return coalesce(v_count, 0);
+end;
+$$;
+
+revoke all on function public.increment_resource_downloads(uuid) from public;
+grant execute on function public.increment_resource_downloads(uuid) to anon, authenticated;
 
 -- 6.3 Öğretmen/yönetici: içeriği gizler ve "silinme bekliyor" olarak işaretler
 create or replace function public.request_forum_deletion(p_item_type text, p_item_id uuid)
