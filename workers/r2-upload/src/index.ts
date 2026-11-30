@@ -33,7 +33,7 @@ const MAX_AVATAR_FILE_SIZE_BYTES = 1 * 1024 * 1024 // 1 MB (profil fotoğraflar�
 const MAX_REQUEST_CONTENT_LENGTH = MAX_FILE_SIZE_BYTES + 1024 * 1024 // 26 MB (multipart üstbilgi payı)
 const DEFAULT_MAX_BUCKET_SIZE_BYTES = 8 * 1000 * 1000 * 1000 // 8 GB (10 GB ücretsiz kota için güvenlik tamponu)
 const MAX_BUCKET_LIST_PAGES = 40
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const AVATAR_ALLOWED_EXTS: ReadonlySet<string> = new Set(['webp', 'png', 'jpg'])
 const DEFAULT_ALLOWED_ORIGINS = [
   'https://biders.org',
