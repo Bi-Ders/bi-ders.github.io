@@ -253,19 +253,33 @@ function fileToDataUrl(file: File, maxBytes: number): Promise<string> {
   })
 }
 
-async function getSupabaseAccessToken(): Promise<string | null> {
+async function getSupabaseAccessToken(forceRefresh = false): Promise<string | null> {
   if (!supabase) return null
   const { data } = await supabase.auth.getSession()
   const session = data.session
-  if (!session) return null
+  if (!session) {
+    if (!forceRefresh) return null
+    const { data: refreshed } = await supabase.auth.refreshSession()
+    return refreshed.session?.access_token ?? null
+  }
 
   const expiresAt = session.expires_at ?? 0
   const nowSec = Math.floor(Date.now() / 1000)
-  if (!session.access_token || (expiresAt > 0 && expiresAt - nowSec < 60)) {
+  if (forceRefresh || !session.access_token || (expiresAt > 0 && expiresAt - nowSec < 60)) {
     const { data: refreshed } = await supabase.auth.refreshSession()
-    return refreshed.session?.access_token ?? session.access_token ?? null
+    return refreshed.session?.access_token ?? (forceRefresh ? null : session.access_token) ?? null
   }
   return session.access_token
+}
+
+function buildUploadHttpErrorMessage(status: number, serverError?: string): string {
+  const cleaned = serverError?.trim()
+  if (cleaned) return cleaned
+  if (status === 401) return 'Oturum süreniz dolmuş veya doğrulanamadı. Lütfen yeniden giriş yapıp tekrar deneyin.'
+  if (status === 403) return 'Bu yükleme işlemi için yetkiniz bulunmuyor veya erişim reddedildi.'
+  if (status === 413) return 'Yüklenen görsel izin verilen boyut sınırını (1 MB) aşıyor.'
+  if (status === 507) return 'Depolama kotası sınırına ulaşıldı. Lütfen daha sonra tekrar deneyin.'
+  return `Dosya yüklenemedi (HTTP ${status}). Lütfen tekrar deneyin.`
 }
 
 /**
@@ -302,47 +316,66 @@ export async function uploadFile(
     throw new Error('Dosya boyutu en fazla 25 MB olabilir.')
   }
 
-  const accessToken = await getSupabaseAccessToken()
+  let accessToken = await getSupabaseAccessToken()
   if (!accessToken) {
-    throw new Error('Dosya yüklemek için giriş yapmalısınız.')
+    throw new Error('Dosya yüklemek için hesabınıza giriş yapmalısınız.')
   }
 
-  const formData = new FormData()
-  formData.append('file', prepared, prepared.name)
-  if (options.folder) {
-    formData.append('folder', options.folder)
+  const postMultipart = async (token: string): Promise<Response> => {
+    const formData = new FormData()
+    formData.append('file', prepared, prepared.name)
+    if (options.folder) {
+      formData.append('folder', options.folder)
+    }
+    return fetch(`${uploadApiUrl}/upload`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+      body: formData,
+    })
   }
 
   let response: Response
   try {
-    response = await fetch(`${uploadApiUrl}/upload`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-      },
-      body: formData,
-    })
+    response = await postMultipart(accessToken)
+    if (response.status === 401) {
+      const refreshedToken = await getSupabaseAccessToken(true)
+      if (refreshedToken && refreshedToken !== accessToken) {
+        accessToken = refreshedToken
+        response = await postMultipart(accessToken)
+      }
+    }
   } catch {
-    const origin = typeof window !== 'undefined' ? window.location.origin : ''
     throw new Error(
-      `Yükleme sunucusuna (${uploadApiUrl}/upload) ulaşılamadı. Cloudflare R2 Worker yayında mı ve bu alan adı (${origin}) CORS listesinde izinli mi kontrol edin.`,
+      'Fotoğraf yükleme sunucusuna şu anda ulaşılamıyor. İnternet bağlantınızı kontrol edip lütfen tekrar deneyin.',
     )
   }
 
-  const payload = (await response.json().catch(() => ({}))) as {
+  let payload: {
     url?: string
     key?: string
     size?: number
     contentType?: string
     error?: string
+  } = {}
+
+  try {
+    const rawText = await response.text()
+    if (rawText.trim()) {
+      payload = JSON.parse(rawText) as typeof payload
+    }
+  } catch {
+    payload = {}
   }
 
-  if (!response.ok || !payload.url) {
-    throw new Error(payload.error ?? `Dosya yüklenemedi (HTTP ${response.status}).`)
+  const uploadedUrl = typeof payload.url === 'string' ? payload.url.trim() : ''
+  if (!response.ok || !uploadedUrl) {
+    throw new Error(buildUploadHttpErrorMessage(response.status, payload.error))
   }
 
   return {
-    url: payload.url,
+    url: uploadedUrl,
     key: payload.key ?? null,
     size: payload.size ?? prepared.size,
     contentType: payload.contentType ?? prepared.type,
@@ -353,24 +386,54 @@ export async function uploadFile(
 
 export const MAX_AVATAR_R2_UPLOAD_BYTES = 1 * 1024 * 1024 // 1 MB
 
+function isAvatarFormatRejectedError(message: string): boolean {
+  const m = message.toLowerCase()
+  return (
+    m.includes('webp') ||
+    m.includes('mime') ||
+    m.includes('uzantı') ||
+    m.includes('format') ||
+    m.includes('desteklenmeyen dosya türü')
+  )
+}
+
 /**
- * Profil fotoğrafını istemci tarafında kare (maks. 512x512 WebP/JPEG) boyuta
- * sıkıştırır ve kullanıcının kendi `avatars/{userId}` klasörüne yükler.
+ * Profil fotoğrafını istemci tarafında ortadan 1:1 kare kırparak 512x512 WebP (veya JPEG yedekli)
+ * boyuta sıkıştırır, 1 MB altına indirir ve mevcut Cloudflare R2 Worker'ın kabul ettiği
+ * `avatars` klasörüne yükler.
  */
 export async function uploadAvatar(file: File, userId: string): Promise<UploadedFileResult> {
   const cleanUserId = userId.trim()
   if (!cleanUserId) {
-    throw new Error('Profil fotoğrafı yüklemek için giriş yapmalısınız.')
+    throw new Error('Profil fotoğrafı yüklemek için hesabınıza giriş yapmalısınız.')
   }
-  const compressed = await compressAvatarImageFile(file, 512, 0.85)
+
+  const compressed = await compressAvatarImageFile(file, 512, 0.84, 'image/webp')
   if (compressed.size > MAX_AVATAR_R2_UPLOAD_BYTES) {
     throw new Error('Profil fotoğrafı en fazla 1 MB olabilir.')
   }
-  return uploadFile(compressed, {
-    folder: `avatars/${cleanUserId}`,
-    compressImage: false,
-    maxDemoBytes: MAX_AVATAR_R2_UPLOAD_BYTES,
-  })
+
+  try {
+    return await uploadFile(compressed, {
+      folder: 'avatars',
+      compressImage: false,
+      maxDemoBytes: MAX_AVATAR_R2_UPLOAD_BYTES,
+    })
+  } catch (err) {
+    // Sunucu herhangi bir nedenle image/webp kabul etmezse otomatik olarak image/jpeg (.jpg) ile tekrar dene
+    if (compressed.type === 'image/webp' && err instanceof Error && isAvatarFormatRejectedError(err.message)) {
+      const jpegFallback = await compressAvatarImageFile(file, 512, 0.84, 'image/jpeg')
+      if (jpegFallback.size > MAX_AVATAR_R2_UPLOAD_BYTES) {
+        throw new Error('Profil fotoğrafı en fazla 1 MB olabilir.')
+      }
+      return uploadFile(jpegFallback, {
+        folder: 'avatars',
+        compressImage: false,
+        maxDemoBytes: MAX_AVATAR_R2_UPLOAD_BYTES,
+      })
+    }
+    throw err
+  }
 }
 
 /**

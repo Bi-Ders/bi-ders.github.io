@@ -341,11 +341,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const updateProfile = useCallback(
     async (patch: ProfilePatch) => {
-      if (!profile) throw new Error('Oturum bulunamadı.')
-      const updated = await apiUpdateProfile(profile.id, patch)
-      setProfile((prev) => (prev ? { ...prev, ...(updated ?? patch), email: prev.email } : prev))
+      const targetId = profile?.id ?? session?.user.id ?? null
+      if (!targetId) throw new Error('Oturum bulunamadı. Lütfen yeniden giriş yapın.')
+      const updated = await apiUpdateProfile(targetId, patch)
+      setProfile((prev) => {
+        if (prev) {
+          return { ...prev, ...(updated ?? patch), email: prev.email }
+        }
+        if (updated) {
+          return { ...updated, email: session?.user.email ?? null }
+        }
+        return prev
+      })
     },
-    [profile],
+    [profile, session],
   )
 
   const openAuth = useCallback((mode: AuthMode = 'login') => setAuthModal({ open: true, mode }), [])

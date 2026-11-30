@@ -66,6 +66,7 @@ export function Avatar({ name, src, size = 'md', className }: { name: string | n
   if (src && failedSrc !== src) {
     return (
       <img
+        key={src}
         src={src}
         alt=""
         onError={() => setFailedSrc(src)}
