@@ -253,23 +253,66 @@ function fileToDataUrl(file: File, maxBytes: number): Promise<string> {
   })
 }
 
+function normalizeBearerToken(raw: string | null | undefined): string | null {
+  if (!raw) return null
+  const cleaned = raw.trim().replace(/^Bearer\s+/i, '').trim()
+  return cleaned.length > 0 ? cleaned : null
+}
+
+function hasValidUserJwtClaims(token: string, minTtlSec = 60): boolean {
+  const parts = token.split('.')
+  if (parts.length !== 3 || !parts[1]) return false
+  try {
+    const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/')
+    const padded = b64.padEnd(Math.ceil(b64.length / 4) * 4, '=')
+    const claims = JSON.parse(atob(padded)) as { sub?: unknown; exp?: unknown }
+    const sub = typeof claims.sub === 'string' ? claims.sub.trim() : ''
+    if (!UUID_RE.test(sub)) return false
+    if (typeof claims.exp === 'number' && Number.isFinite(claims.exp)) {
+      const nowSec = Math.floor(Date.now() / 1000)
+      if (claims.exp - nowSec < minTtlSec) return false
+    }
+    return true
+  } catch {
+    return false
+  }
+}
+
 async function getSupabaseAccessToken(forceRefresh = false): Promise<string | null> {
   if (!supabase) return null
   const { data } = await supabase.auth.getSession()
   const session = data.session
+  const currentToken = normalizeBearerToken(session?.access_token)
+
   if (!session) {
     if (!forceRefresh) return null
     const { data: refreshed } = await supabase.auth.refreshSession()
-    return refreshed.session?.access_token ?? null
+    return normalizeBearerToken(refreshed.session?.access_token)
   }
 
   const expiresAt = session.expires_at ?? 0
   const nowSec = Math.floor(Date.now() / 1000)
-  if (forceRefresh || !session.access_token || (expiresAt > 0 && expiresAt - nowSec < 60)) {
-    const { data: refreshed } = await supabase.auth.refreshSession()
-    return refreshed.session?.access_token ?? (forceRefresh ? null : session.access_token) ?? null
+  const needsRefresh =
+    forceRefresh ||
+    !currentToken ||
+    !hasValidUserJwtClaims(currentToken) ||
+    (expiresAt > 0 && expiresAt - nowSec < 60)
+
+  if (needsRefresh) {
+    const { data: refreshed } = await supabase.auth.refreshSession(
+      session.refresh_token ? { refresh_token: session.refresh_token } : undefined,
+    )
+    const refreshedToken = normalizeBearerToken(refreshed.session?.access_token)
+    if (refreshedToken && hasValidUserJwtClaims(refreshedToken, 5)) {
+      return refreshedToken
+    }
+    if (!forceRefresh && currentToken && hasValidUserJwtClaims(currentToken, 5)) {
+      return currentToken
+    }
+    return null
   }
-  return session.access_token
+
+  return currentToken
 }
 
 function buildUploadHttpErrorMessage(status: number, serverError?: string): string {
@@ -341,7 +384,7 @@ export async function uploadFile(
     response = await postMultipart(accessToken)
     if (response.status === 401) {
       const refreshedToken = await getSupabaseAccessToken(true)
-      if (refreshedToken && refreshedToken !== accessToken) {
+      if (refreshedToken) {
         accessToken = refreshedToken
         response = await postMultipart(accessToken)
       }
@@ -371,6 +414,19 @@ export async function uploadFile(
 
   const uploadedUrl = typeof payload.url === 'string' ? payload.url.trim() : ''
   if (!response.ok || !uploadedUrl) {
+    if (response.status === 401) {
+      const { data: userData, error: userErr } = await supabase.auth.getUser(accessToken).catch(() => ({
+        data: { user: null },
+        error: new Error('auth_check_failed'),
+      }))
+      if (userErr || !userData.user?.id || !UUID_RE.test(userData.user.id)) {
+        throw new Error('Oturumunuzun süresi dolmuş veya doğrulanamadı. Lütfen çıkış yapıp hesabınıza yeniden giriş yapın.')
+      }
+      const workerMsg = buildUploadHttpErrorMessage(response.status, payload.error)
+      throw new Error(
+        `${workerMsg} (Oturumunuz Supabase üzerinde geçerli; Cloudflare Worker SUPABASE_URL / SUPABASE_ANON_KEY ayarlarını kontrol edin.)`,
+      )
+    }
     throw new Error(buildUploadHttpErrorMessage(response.status, payload.error))
   }
 
