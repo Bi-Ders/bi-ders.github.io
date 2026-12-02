@@ -7,7 +7,7 @@
  * kullanılır (Demo Modu).
  */
 import { supabase } from '../lib/supabase'
-import { detectPaymentProvider, matches, sanitizeCardGradient, slugify } from '../lib/utils'
+import { detectPaymentProvider, isBanActive, matches, sanitizeCardGradient, slugify } from '../lib/utils'
 import { compressAvatarImageFile, compressImageToWebPFile } from '../components/admin/fileHelpers'
 import {
   mockBooks,
@@ -45,6 +45,8 @@ import type {
   ModuleResource,
   PendingForumItem,
   Profile,
+  PublicProfile,
+  PublicProfileRecentQuiz,
   Quiz,
   QuizQuestion,
   QuizResult,
@@ -157,6 +159,9 @@ function fail(error: { message: string; code?: string; details?: string; hint?: 
     throw new Error('İlişkili kayıt bulunamadı veya işlem tamamlanamadı.')
   }
   if (error.code === '22023' || error.code === '22P02') {
+    if (msgLower.includes('kendi hesabını')) {
+      throw new Error(error.message)
+    }
     throw new Error('Gönderilen veri biçimi geçersiz.')
   }
   throw new Error('İşlem sırasında bir hata oluştu. Lütfen bilgilerinizi kontrol edip tekrar deneyin.')
@@ -2627,8 +2632,144 @@ export async function updateProfile(userId: string, patch: ProfilePatch): Promis
   return data as Profile
 }
 
-export function getDemoProfilePatch(userId: string): ProfilePatch {
-  return demoStore.get<Record<string, ProfilePatch>>('profiles', {})[userId] ?? {}
+export function getDemoProfilePatch(userId: string): ProfilePatch & {
+  is_banned?: boolean
+  banned_until?: string | null
+  ban_reason?: string | null
+} {
+  const patch = demoStore.get<Record<string, ProfilePatch>>('profiles', {})[userId] ?? {}
+  const ban = demoStore.get<Record<string, { is_banned: boolean; banned_until: string | null; ban_reason: string | null }>>(
+    'user_bans',
+    {},
+  )[userId]
+  return ban ? { ...patch, ...ban } : patch
+}
+
+export async function getPublicProfile(
+  userId: string,
+  viewer?: { id?: string | null; isAdmin?: boolean },
+): Promise<PublicProfile | null> {
+  const cleanId = userId.trim()
+  if (!cleanId) return null
+
+  if (!supabase) {
+    await demoDelay(160)
+    const deletedUsers = new Set(demoStore.get<string[]>('users_deleted', []))
+    if (deletedUsers.has(cleanId)) return null
+
+    const base = mockProfiles.find((p) => p.id === cleanId)
+    if (!base) return null
+
+    const roles = demoStore.get<Record<string, Role>>('roles', {})
+    const patches = demoStore.get<Record<string, ProfilePatch>>('profiles', {})
+    const bans = demoStore.get<
+      Record<string, { is_banned: boolean; banned_until: string | null; ban_reason: string | null }>
+    >('user_bans', {})
+
+    const merged: Profile = {
+      ...base,
+      ...(patches[cleanId] ?? {}),
+      ...(bans[cleanId] ?? {}),
+      role: roles[cleanId] ?? base.role,
+    }
+
+    const savedQuizResults = demoStore.get<QuizResult[]>('quiz_results', []).filter((r) => r.user_id === cleanId)
+    const seededQuizResults = mockQuizResults.filter((r) => r.user_id === cleanId)
+    const allResults = [...savedQuizResults, ...seededQuizResults].sort((a, b) =>
+      b.created_at.localeCompare(a.created_at),
+    )
+
+    const quizCount = allResults.length
+    const studySeconds = getDemoStudySeconds(cleanId, merged.study_seconds ?? 0)
+    const avgScore =
+      quizCount > 0
+        ? Math.round(
+            allResults.reduce((acc, r) => acc + (r.total > 0 ? (r.score * 100) / r.total : 0), 0) / quizCount,
+          )
+        : 0
+
+    const recentQuizzes: PublicProfileRecentQuiz[] = allResults.slice(0, 5).map((r) => ({
+      id: r.id,
+      quiz_id: r.quiz_id,
+      quiz_title: r.quiz?.title ?? 'Test',
+      quiz_slug: r.quiz?.slug ?? null,
+      score: r.score,
+      total: r.total,
+      percentage: r.total > 0 ? Math.round((r.score * 100) / r.total) : 0,
+      duration_seconds: r.duration_seconds ?? null,
+      created_at: r.created_at,
+    }))
+
+    const canViewPrivate = Boolean(viewer?.id && (viewer.id === cleanId || viewer.isAdmin))
+    const activeBan = canViewPrivate && isBanActive(merged)
+
+    return {
+      id: merged.id,
+      full_name: merged.full_name,
+      avatar_url: merged.avatar_url,
+      role: merged.role,
+      study_seconds: studySeconds,
+      created_at: merged.created_at,
+      quiz_count: quizCount,
+      avg_score: avgScore,
+      recent_quizzes: recentQuizzes,
+      email: canViewPrivate ? (merged.email ?? null) : null,
+      is_banned: activeBan,
+      banned_until: activeBan ? (merged.banned_until ?? null) : null,
+      ban_reason: activeBan ? (merged.ban_reason ?? null) : null,
+    }
+  }
+
+  if (!isUuid(cleanId)) return null
+
+  const { data, error } = await supabase.rpc('get_public_profile', { p_user_id: cleanId })
+  fail(error)
+  if (!data || typeof data !== 'object') return null
+
+  const row = data as Record<string, unknown>
+  const rawRecent = Array.isArray(row.recent_quizzes) ? row.recent_quizzes : []
+  const recentQuizzes: PublicProfileRecentQuiz[] = rawRecent
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+    .map((item) => {
+      const score = Math.max(0, Number(item.score ?? 0))
+      const total = Math.max(0, Number(item.total ?? 0))
+      const pct =
+        typeof item.percentage === 'number'
+          ? Math.round(item.percentage)
+          : total > 0
+            ? Math.round((score * 100) / total)
+            : 0
+      return {
+        id: String(item.id ?? ''),
+        quiz_id: String(item.quiz_id ?? ''),
+        quiz_title: typeof item.quiz_title === 'string' && item.quiz_title.trim() ? item.quiz_title : 'Test',
+        quiz_slug: typeof item.quiz_slug === 'string' ? item.quiz_slug : null,
+        score,
+        total,
+        percentage: pct,
+        duration_seconds: typeof item.duration_seconds === 'number' ? item.duration_seconds : null,
+        created_at: String(item.created_at ?? ''),
+      }
+    })
+
+  const role: Role =
+    row.role === 'admin' || row.role === 'teacher' || row.role === 'student' ? row.role : 'student'
+
+  return {
+    id: String(row.id ?? cleanId),
+    full_name: typeof row.full_name === 'string' ? row.full_name : null,
+    avatar_url: typeof row.avatar_url === 'string' ? row.avatar_url : null,
+    role,
+    study_seconds: Math.max(0, Math.floor(Number(row.study_seconds ?? 0))),
+    created_at: String(row.created_at ?? ''),
+    quiz_count: Math.max(0, Math.floor(Number(row.quiz_count ?? 0))),
+    avg_score: Math.max(0, Math.round(Number(row.avg_score ?? 0))),
+    recent_quizzes: recentQuizzes,
+    email: typeof row.email === 'string' && row.email.trim() ? row.email : null,
+    is_banned: Boolean(row.is_banned),
+    banned_until: typeof row.banned_until === 'string' ? row.banned_until : null,
+    ban_reason: typeof row.ban_reason === 'string' ? row.ban_reason : null,
+  }
 }
 
 export function getDemoStudySeconds(userId: string, baseSeconds = 0): number {
@@ -2855,8 +2996,9 @@ export async function getAdminStats(): Promise<AdminStats> {
     const msgs = [...demoStore.get<ContactMessage[]>('messages', []), ...mockContactMessages].filter(
       (m) => !hiddenMsgs.has(m.id),
     )
+    const deletedUsers = new Set(demoStore.get<string[]>('users_deleted', []))
     return {
-      users: mockProfiles.length,
+      users: mockProfiles.filter((p) => !deletedUsers.has(p.id)).length,
       contents: getMergedDemoContents().length + getMergedDemoResources().length,
       topics: getMergedDemoTopics().length,
       quizzes: getMergedDemoQuizzes().length,
@@ -2980,22 +3122,123 @@ export async function reviewTeacherRequest(userId: string, approve: boolean): Pr
 export async function getAllProfiles(): Promise<Profile[]> {
   if (!supabase) {
     await demoDelay()
+    const deletedUsers = new Set(demoStore.get<string[]>('users_deleted', []))
     const roles = demoStore.get<Record<string, Role>>('roles', {})
     const patches = demoStore.get<Record<string, ProfilePatch>>('profiles', {})
-    return mockProfiles.map((p) => {
-      const nextRole = roles[p.id] ?? p.role
-      const patched = patches[p.id] ?? {}
-      return {
-        ...p,
-        ...patched,
-        role: nextRole,
-        requested_teacher: nextRole === 'student' ? Boolean(patched.requested_teacher ?? p.requested_teacher) : false,
-      }
-    })
+    const bans = demoStore.get<
+      Record<string, { is_banned: boolean; banned_until: string | null; ban_reason: string | null }>
+    >('user_bans', {})
+    return mockProfiles
+      .filter((p) => !deletedUsers.has(p.id))
+      .map((p) => {
+        const nextRole = roles[p.id] ?? p.role
+        const patched = patches[p.id] ?? {}
+        const ban = bans[p.id]
+        return {
+          ...p,
+          ...patched,
+          ...(ban ?? {}),
+          role: nextRole,
+          requested_teacher: nextRole === 'student' ? Boolean(patched.requested_teacher ?? p.requested_teacher) : false,
+        }
+      })
   }
-  const { data, error } = await supabase.from('profiles').select('*').order('created_at', { ascending: false }).limit(100)
+
+  const rpcRes = await supabase.rpc('admin_list_profiles')
+  if (!rpcRes.error && Array.isArray(rpcRes.data)) {
+    return rpcRes.data as Profile[]
+  }
+  if (rpcRes.error && rpcRes.error.code !== 'PGRST202' && rpcRes.error.code !== '42883') {
+    fail(rpcRes.error)
+  }
+
+  const { data, error } = await supabase.from('profiles').select('*').order('created_at', { ascending: false }).limit(200)
   fail(error)
   return (data ?? []) as Profile[]
+}
+
+export async function adminBanUser(
+  userId: string,
+  reason: string,
+  durationHours: number | null,
+  currentAdminId?: string | null,
+): Promise<{ is_banned: boolean; banned_until: string | null; ban_reason: string | null }> {
+  if (currentAdminId && userId === currentAdminId) {
+    throw new Error('Yönetici kendi hesabını kısıtlayamaz.')
+  }
+  const cleanReason = reason.trim().slice(0, 1000) || null
+  const normalizedHours = durationHours != null && durationHours > 0 ? Math.round(durationHours) : null
+
+  if (!supabase) {
+    await demoDelay(220)
+    const bannedUntil =
+      normalizedHours != null ? new Date(Date.now() + normalizedHours * 3_600_000).toISOString() : null
+    const bans = demoStore.get<
+      Record<string, { is_banned: boolean; banned_until: string | null; ban_reason: string | null }>
+    >('user_bans', {})
+    const nextBan = {
+      is_banned: true,
+      banned_until: bannedUntil,
+      ban_reason: cleanReason,
+    }
+    bans[userId] = nextBan
+    demoStore.set('user_bans', bans)
+    return nextBan
+  }
+
+  const { data, error } = await supabase.rpc('admin_ban_user', {
+    p_user_id: userId,
+    p_reason: cleanReason ?? '',
+    p_duration_hours: normalizedHours,
+  })
+  fail(error)
+
+  const row = (data && typeof data === 'object' ? data : {}) as Record<string, unknown>
+  return {
+    is_banned: true,
+    banned_until: typeof row.banned_until === 'string' ? row.banned_until : null,
+    ban_reason: typeof row.ban_reason === 'string' ? row.ban_reason : cleanReason,
+  }
+}
+
+export async function adminUnbanUser(userId: string): Promise<void> {
+  if (!supabase) {
+    await demoDelay(180)
+    const bans = demoStore.get<
+      Record<string, { is_banned: boolean; banned_until: string | null; ban_reason: string | null }>
+    >('user_bans', {})
+    delete bans[userId]
+    demoStore.set('user_bans', bans)
+    return
+  }
+
+  const { error } = await supabase.rpc('admin_unban_user', { p_user_id: userId })
+  fail(error)
+}
+
+export async function adminDeleteUser(userId: string, currentAdminId?: string | null): Promise<void> {
+  if (currentAdminId && userId === currentAdminId) {
+    throw new Error('Yönetici kendi hesabını silemez.')
+  }
+
+  if (!supabase) {
+    await demoDelay(250)
+    const deleted = demoStore.get<string[]>('users_deleted', [])
+    if (!deleted.includes(userId)) {
+      demoStore.set('users_deleted', [...deleted, userId])
+    }
+    const bans = demoStore.get<
+      Record<string, { is_banned: boolean; banned_until: string | null; ban_reason: string | null }>
+    >('user_bans', {})
+    if (bans[userId]) {
+      delete bans[userId]
+      demoStore.set('user_bans', bans)
+    }
+    return
+  }
+
+  const { error } = await supabase.rpc('admin_delete_user', { p_user_id: userId })
+  fail(error)
 }
 
 export async function setUserRole(userId: string, role: Role): Promise<void> {

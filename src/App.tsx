@@ -20,6 +20,7 @@ import { AboutPage } from './pages/AboutPage'
 import { ContactPage } from './pages/ContactPage'
 import { AuthCallbackPage, AuthPage, ResetPasswordPage } from './pages/AuthPage'
 import { ProfilePage } from './pages/ProfilePage'
+import { PublicProfilePage } from './pages/PublicProfilePage'
 import { AdminPage } from './pages/AdminPage'
 import { LegalPage } from './pages/LegalPage'
 import { NotFoundPage } from './pages/NotFoundPage'
@@ -93,6 +94,9 @@ export function App() {
               <Route path="kayit" element={<AuthPage mode="register" />} />
               <Route path="auth/callback" element={<AuthCallbackPage />} />
               <Route path="sifre-yenile" element={<ResetPasswordPage />} />
+
+              {/* Herkese açık kullanıcı profili */}
+              <Route path="profil/:userId" element={<PublicProfilePage />} />
 
               {/* Korumalı sayfalar */}
               <Route

@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { getSiteUrl, isDemoMode, supabase } from '../lib/supabase'
-import { isSafeHttpsUrl } from '../lib/utils'
+import { isBanActive, isSafeHttpsUrl } from '../lib/utils'
 import { getDemoProfile } from '../data/mockData'
 import {
   fetchProfile,
@@ -58,6 +58,8 @@ type AuthContextValue = {
   profileLoading: boolean
   /** Zorunlu profil alanları (`username`, `school`, `grade`) eksik mi? */
   needsOnboarding: boolean
+  /** Kullanıcının hesabı aktif olarak kısıtlanmış (banlı) mı? */
+  isBanned: boolean
   isDemo: boolean
   role: Role | null
   isStaff: boolean
@@ -437,8 +439,31 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const profileLoading = Boolean(!isDemoMode && userId && profile?.id !== userId)
   const activeProfile = user && (!userId || profile?.id === userId) ? profile : null
-  const needsOnboarding = Boolean(user && !loading && !profileLoading && isProfileIncomplete(activeProfile))
+  const isBanned = Boolean(user && activeProfile && isBanActive(activeProfile))
+  const needsOnboarding = Boolean(
+    user && !loading && !profileLoading && !isBanned && isProfileIncomplete(activeProfile),
+  )
   const role = user ? (activeProfile?.role ?? 'student') : null
+
+  // Sekme odaklandığında ban / rol güncellemelerini sessizce tazele
+  useEffect(() => {
+    if (!supabase || !userId || !session) return
+    let active = true
+    const onFocus = () => {
+      fetchProfile(userId)
+        .then((p) => {
+          if (active && p) {
+            setProfile((prev) => ({ ...(prev ?? p), ...p, email: session.user.email ?? prev?.email ?? null }))
+          }
+        })
+        .catch(() => undefined)
+    }
+    window.addEventListener('focus', onFocus)
+    return () => {
+      active = false
+      window.removeEventListener('focus', onFocus)
+    }
+  }, [userId, session])
 
   const value = useMemo<AuthContextValue>(
     () => ({
@@ -447,6 +472,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       loading,
       profileLoading,
       needsOnboarding,
+      isBanned,
       isDemo: isDemoMode,
       role,
       isStaff: role === 'teacher' || role === 'admin',
@@ -464,7 +490,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       closeAuth,
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [user?.id, activeProfile, loading, profileLoading, needsOnboarding, role, authModal, updateProfile],
+    [user?.id, activeProfile, loading, profileLoading, needsOnboarding, isBanned, role, authModal, updateProfile],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

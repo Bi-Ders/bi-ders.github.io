@@ -538,8 +538,27 @@ export function ForumDetailPage() {
         <h1 className="mt-4 text-2xl leading-snug font-extrabold sm:text-3xl">{topic.title}</h1>
 
         <div className="mt-4 flex flex-wrap items-center gap-3 text-sm text-muted">
-          <Avatar name={topic.author?.full_name} src={topic.author?.avatar_url} size="sm" />
-          <span className="font-semibold text-ink">{topic.author?.full_name ?? 'Üye'}</span>
+          {topic.author?.id || topic.author_id ? (
+            <Link
+              to={`/profil/${topic.author?.id || topic.author_id}`}
+              className="group inline-flex items-center gap-2.5"
+            >
+              <Avatar
+                name={topic.author?.full_name}
+                src={topic.author?.avatar_url}
+                size="sm"
+                className="transition group-hover:opacity-85"
+              />
+              <span className="font-semibold text-ink group-hover:text-brand group-hover:underline">
+                {topic.author?.full_name ?? 'Üye'}
+              </span>
+            </Link>
+          ) : (
+            <>
+              <Avatar name={topic.author?.full_name} src={topic.author?.avatar_url} size="sm" />
+              <span className="font-semibold text-ink">{topic.author?.full_name ?? 'Üye'}</span>
+            </>
+          )}
           {topic.author?.role && <RoleBadge role={topic.author.role} />}
           <span>· {formatDate(topic.created_at)}</span>
         </div>
@@ -583,8 +602,27 @@ export function ForumDetailPage() {
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2.5">
-                      <Avatar name={r.author?.full_name} src={r.author?.avatar_url} size="sm" />
-                      <span className="text-sm font-bold text-ink">{r.author?.full_name ?? 'Üye'}</span>
+                      {r.author?.id || r.author_id ? (
+                        <Link
+                          to={`/profil/${r.author?.id || r.author_id}`}
+                          className="group inline-flex items-center gap-2.5"
+                        >
+                          <Avatar
+                            name={r.author?.full_name}
+                            src={r.author?.avatar_url}
+                            size="sm"
+                            className="transition group-hover:opacity-85"
+                          />
+                          <span className="text-sm font-bold text-ink group-hover:text-brand group-hover:underline">
+                            {r.author?.full_name ?? 'Üye'}
+                          </span>
+                        </Link>
+                      ) : (
+                        <>
+                          <Avatar name={r.author?.full_name} src={r.author?.avatar_url} size="sm" />
+                          <span className="text-sm font-bold text-ink">{r.author?.full_name ?? 'Üye'}</span>
+                        </>
+                      )}
                       {r.author?.role && <RoleBadge role={r.author.role} />}
                       <span className="text-xs text-muted">· {timeAgo(r.created_at)}</span>
                     </div>

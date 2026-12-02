@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import {
   Download,
   Eye,
@@ -404,11 +404,28 @@ export function ResourceModulePage({ module }: { module: ResourceModuleKey }) {
                     <p className="mt-2 line-clamp-3 flex-1 text-sm leading-relaxed text-muted">{item.summary}</p>
 
                     <div className="mt-4 flex items-center justify-between border-t border-line pt-3 text-xs text-muted">
-                      <span className="inline-flex items-center gap-2 font-medium text-ink-soft">
-                        <Avatar name={item.author?.full_name} src={item.author?.avatar_url} size="sm" />
-                        <span className="truncate">{item.author?.full_name ?? 'Bi Ders!'}</span>
-                      </span>
-                      <span className="inline-flex items-center gap-1 font-semibold">
+                      {item.author?.id ? (
+                        <Link
+                          to={`/profil/${item.author.id}`}
+                          className="group inline-flex min-w-0 items-center gap-2 font-medium text-ink-soft transition hover:text-brand"
+                        >
+                          <Avatar
+                            name={item.author.full_name}
+                            src={item.author.avatar_url}
+                            size="sm"
+                            className="transition group-hover:opacity-85"
+                          />
+                          <span className="truncate group-hover:underline">
+                            {item.author.full_name ?? 'Bi Ders!'}
+                          </span>
+                        </Link>
+                      ) : (
+                        <span className="inline-flex min-w-0 items-center gap-2 font-medium text-ink-soft">
+                          <Avatar name={item.author?.full_name} src={item.author?.avatar_url} size="sm" />
+                          <span className="truncate">{item.author?.full_name ?? 'Bi Ders!'}</span>
+                        </span>
+                      )}
+                      <span className="inline-flex shrink-0 items-center gap-1 font-semibold">
                         <Download className="size-3.5" aria-hidden /> {formatNumber(dlCount)}
                       </span>
                     </div>
@@ -587,7 +604,19 @@ function DocumentPreviewModal({
 
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
             <span>
-              Hazırlayan: <strong className="text-ink">{resource.author?.full_name ?? 'Bi Ders!'}</strong> · {formatDate(resource.published_at)}
+              Hazırlayan:{' '}
+              {resource.author?.id ? (
+                <Link
+                  to={`/profil/${resource.author.id}`}
+                  onClick={onClose}
+                  className="font-bold text-ink hover:text-brand hover:underline"
+                >
+                  {resource.author.full_name ?? 'Bi Ders!'}
+                </Link>
+              ) : (
+                <strong className="text-ink">{resource.author?.full_name ?? 'Bi Ders!'}</strong>
+              )}{' '}
+              · {formatDate(resource.published_at)}
             </span>
             <span>{formatNumber(downloadCount)} kez indirildi</span>
           </div>

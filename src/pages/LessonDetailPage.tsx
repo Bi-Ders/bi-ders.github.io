@@ -100,10 +100,29 @@ export function LessonDetailPage() {
 
         <div className="mt-6 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <Avatar name={content.author?.full_name} src={content.author?.avatar_url} size="md" />
+            {content.author?.id || content.author_id ? (
+              <Link
+                to={`/profil/${content.author?.id || content.author_id}`}
+                aria-label={`${content.author?.full_name ?? 'Bi Ders!'} profili`}
+                className="shrink-0 rounded-full transition hover:opacity-85"
+              >
+                <Avatar name={content.author?.full_name} src={content.author?.avatar_url} size="md" />
+              </Link>
+            ) : (
+              <Avatar name={content.author?.full_name} src={content.author?.avatar_url} size="md" />
+            )}
             <div>
               <div className="flex items-center gap-2">
-                <span className="font-semibold text-ink">{content.author?.full_name ?? 'Bi Ders!'}</span>
+                {content.author?.id || content.author_id ? (
+                  <Link
+                    to={`/profil/${content.author?.id || content.author_id}`}
+                    className="font-semibold text-ink hover:text-brand hover:underline"
+                  >
+                    {content.author?.full_name ?? 'Bi Ders!'}
+                  </Link>
+                ) : (
+                  <span className="font-semibold text-ink">{content.author?.full_name ?? 'Bi Ders!'}</span>
+                )}
                 {content.author?.role && <RoleBadge role={content.author.role} />}
               </div>
               <p className="flex items-center gap-3 text-xs text-muted">

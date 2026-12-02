@@ -288,6 +288,16 @@ export function ProfilePage() {
         }
         actions={
           <div className="flex flex-wrap gap-2">
+            {user && (
+              <ButtonLink
+                to={`/profil/${user.id}`}
+                variant="secondary"
+                size="sm"
+                icon={<User className="size-4" />}
+              >
+                Açık Profilim
+              </ButtonLink>
+            )}
             {isStaff && (
               <ButtonLink to="/admin" variant="sun" size="sm" icon={<LayoutDashboard className="size-4" />}>
                 Yönetim Paneli

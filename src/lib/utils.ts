@@ -5,12 +5,59 @@ export function cn(...classes: Array<string | false | null | undefined>) {
 }
 
 const dateFmt = new Intl.DateTimeFormat('tr-TR', { day: 'numeric', month: 'long', year: 'numeric' })
+const dateTimeFmt = new Intl.DateTimeFormat('tr-TR', {
+  day: 'numeric',
+  month: 'long',
+  year: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+})
 const rtf = new Intl.RelativeTimeFormat('tr-TR', { numeric: 'auto' })
 
 export function formatDate(value: string | null | undefined) {
   if (!value) return ''
   const d = new Date(value)
   return Number.isNaN(d.getTime()) ? '' : dateFmt.format(d)
+}
+
+export function formatDateTime(value: string | null | undefined) {
+  if (!value) return ''
+  const d = new Date(value)
+  return Number.isNaN(d.getTime()) ? '' : dateTimeFmt.format(d)
+}
+
+/** Kullanıcının aktif bir ban/kısıtlama kaydı var mı? */
+export function isBanActive(
+  target: { is_banned?: boolean | null; banned_until?: string | null } | null | undefined,
+  nowMs = Date.now(),
+): boolean {
+  if (!target?.is_banned) return false
+  if (!target.banned_until) return true
+  const untilMs = new Date(target.banned_until).getTime()
+  if (Number.isNaN(untilMs)) return true
+  return untilMs > nowMs
+}
+
+/** Kalan ban süresini okunabilir Türkçe metin olarak döner (ör. "2 gün 5 saat kaldı" veya "Süresiz") */
+export function formatRemainingBanTime(bannedUntil: string | null | undefined, nowMs = Date.now()): string {
+  if (!bannedUntil) return 'Süresiz'
+  const untilMs = new Date(bannedUntil).getTime()
+  if (Number.isNaN(untilMs)) return 'Süresiz'
+  const diffMs = untilMs - nowMs
+  if (diffMs <= 0) return 'Süresi doldu'
+
+  const totalMinutes = Math.ceil(diffMs / 60_000)
+  const days = Math.floor(totalMinutes / (60 * 24))
+  const hours = Math.floor((totalMinutes % (60 * 24)) / 60)
+  const minutes = totalMinutes % 60
+
+  if (days > 0) {
+    return hours > 0 ? `${days} gün ${hours} saat kaldı` : `${days} gün kaldı`
+  }
+  if (hours > 0) {
+    return minutes > 0 ? `${hours} saat ${minutes} dakika kaldı` : `${hours} saat kaldı`
+  }
+  return `${Math.max(1, minutes)} dakika kaldı`
 }
 
 export function timeAgo(value: string | null | undefined) {

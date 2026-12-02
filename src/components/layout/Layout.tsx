@@ -5,6 +5,7 @@ import { useAuth } from '../../context/AuthContext'
 import { Header } from './Header'
 import { Footer } from './Footer'
 import { AuthModal } from '../auth/AuthModal'
+import { BannedAccountModal } from '../auth/BannedAccountModal'
 import { ProfileOnboardingModal } from '../auth/ProfileOnboardingModal'
 
 export function Layout() {
@@ -14,6 +15,7 @@ export function Layout() {
         İçeriğe geç
       </a>
       <DemoBanner />
+      <BannedAccountModal />
       <Header />
       <ScrollToTop />
       <main id="main" className="flex-1">

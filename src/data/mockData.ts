@@ -69,6 +69,7 @@ export const mockProfiles: Profile[] = [
     grade: 'Fen Bilimleri',
     role: 'teacher',
     created_at: ago(300),
+    email: 'ayse.kaya@biders.org',
   },
   {
     id: '00000000-0000-4000-8000-000000000004',
@@ -80,6 +81,7 @@ export const mockProfiles: Profile[] = [
     grade: '7. Sınıf',
     role: 'student',
     created_at: ago(45),
+    email: 'can.ozturk@ornek.edu.tr',
   },
   {
     id: '00000000-0000-4000-8000-000000000005',
@@ -91,6 +93,7 @@ export const mockProfiles: Profile[] = [
     grade: '6. Sınıf',
     role: 'student',
     created_at: ago(20),
+    email: 'zeynep.arslan@ornek.edu.tr',
   },
   {
     id: '00000000-0000-4000-8000-000000000006',
@@ -102,6 +105,7 @@ export const mockProfiles: Profile[] = [
     grade: 'Sosyal Bilgiler',
     role: 'teacher',
     created_at: ago(250),
+    email: 'emre.sahin@biders.org',
   },
 ]
 

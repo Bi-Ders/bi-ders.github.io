@@ -153,56 +153,87 @@ export function ForumPage() {
           />
         ) : (
           <div className="card divide-y divide-line overflow-hidden">
-            {visibleTopics.map((t) => (
-              <Link key={t.id} to={`/forum/${t.id}`} className="flex items-start gap-4 px-5 py-4 transition hover:bg-paper/70">
-                <Avatar name={t.author?.full_name} src={t.author?.avatar_url} size="md" />
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    {t.is_pinned && (
-                      <Badge tone="sun">
-                        <Pin className="size-3" aria-hidden /> Sabit
-                      </Badge>
-                    )}
-                    {t.is_locked && (
-                      <Badge tone="neutral">
-                        <Lock className="size-3" aria-hidden /> Kilitli
-                      </Badge>
-                    )}
-                    {t.is_solved && (
-                      <Badge tone="success">
-                        <CheckCircle2 className="size-3" aria-hidden /> Çözüldü
-                      </Badge>
-                    )}
-                    {t.category && <CategoryTag name={t.category.name} color={t.category.color} />}
+            {visibleTopics.map((t) => {
+              const authorId = t.author?.id || t.author_id
+              const authorName = t.author?.full_name ?? 'Üye'
+              return (
+                <article
+                  key={t.id}
+                  className="relative flex items-start gap-4 px-5 py-4 transition hover:bg-paper/70"
+                >
+                  {authorId ? (
+                    <Link
+                      to={`/profil/${authorId}`}
+                      aria-label={`${authorName} profili`}
+                      className="relative z-10 shrink-0 rounded-full transition hover:opacity-85"
+                    >
+                      <Avatar name={t.author?.full_name} src={t.author?.avatar_url} size="md" />
+                    </Link>
+                  ) : (
+                    <Avatar name={t.author?.full_name} src={t.author?.avatar_url} size="md" />
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {t.is_pinned && (
+                        <Badge tone="sun">
+                          <Pin className="size-3" aria-hidden /> Sabit
+                        </Badge>
+                      )}
+                      {t.is_locked && (
+                        <Badge tone="neutral">
+                          <Lock className="size-3" aria-hidden /> Kilitli
+                        </Badge>
+                      )}
+                      {t.is_solved && (
+                        <Badge tone="success">
+                          <CheckCircle2 className="size-3" aria-hidden /> Çözüldü
+                        </Badge>
+                      )}
+                      {t.category && <CategoryTag name={t.category.name} color={t.category.color} />}
+                    </div>
+                    <h2 className="mt-1.5 font-sans text-base font-bold text-ink">
+                      <Link to={`/forum/${t.id}`} className="after:absolute after:inset-0 hover:underline">
+                        {t.title}
+                      </Link>
+                    </h2>
+                    <p className="mt-1 line-clamp-1 text-sm text-muted">{t.body}</p>
+                    <p className="mt-2 text-xs text-muted">
+                      {authorId ? (
+                        <Link
+                          to={`/profil/${authorId}`}
+                          className="relative z-10 font-semibold text-ink-soft hover:text-brand hover:underline"
+                        >
+                          {authorName}
+                        </Link>
+                      ) : (
+                        authorName
+                      )}{' '}
+                      · Son etkinlik {timeAgo(t.last_activity_at)}
+                    </p>
                   </div>
-                  <h2 className="mt-1.5 font-sans text-base font-bold text-ink">{t.title}</h2>
-                  <p className="mt-1 line-clamp-1 text-sm text-muted">{t.body}</p>
-                  <p className="mt-2 text-xs text-muted">
-                    {t.author?.full_name ?? 'Üye'} · Son etkinlik {timeAgo(t.last_activity_at)}
-                  </p>
-                </div>
-                <div className="hidden shrink-0 items-center gap-3 self-center text-xs font-semibold text-muted sm:flex">
-                  <span className="inline-flex items-center gap-1 rounded-lg bg-paper-deep px-2.5 py-1.5 text-ink">
-                    <MessageSquare className="size-3.5" aria-hidden /> {t.reply_count}
-                  </span>
-                  <span
-                    className={cn(
-                      'inline-flex items-center gap-1',
-                      likedTopics.has(`topic:${t.id}`) && 'text-brand-dark',
-                    )}
-                  >
-                    <ThumbsUp
-                      className={cn('size-3.5', likedTopics.has(`topic:${t.id}`) && 'fill-current')}
-                      aria-hidden
-                    />{' '}
-                    {formatNumber(t.like_count ?? 0)}
-                  </span>
-                  <span className="inline-flex items-center gap-1">
-                    <Eye className="size-3.5" aria-hidden /> {formatNumber(t.view_count)}
-                  </span>
-                </div>
-              </Link>
-            ))}
+                  <div className="hidden shrink-0 items-center gap-3 self-center text-xs font-semibold text-muted sm:flex">
+                    <span className="inline-flex items-center gap-1 rounded-lg bg-paper-deep px-2.5 py-1.5 text-ink">
+                      <MessageSquare className="size-3.5" aria-hidden /> {t.reply_count}
+                    </span>
+                    <span
+                      className={cn(
+                        'inline-flex items-center gap-1',
+                        likedTopics.has(`topic:${t.id}`) && 'text-brand-dark',
+                      )}
+                    >
+                      <ThumbsUp
+                        className={cn('size-3.5', likedTopics.has(`topic:${t.id}`) && 'fill-current')}
+                        aria-hidden
+                      />{' '}
+                      {formatNumber(t.like_count ?? 0)}
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <Eye className="size-3.5" aria-hidden /> {formatNumber(t.view_count)}
+                    </span>
+                  </div>
+                </article>
+              )
+            })}
           </div>
         )}
       </section>

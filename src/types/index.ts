@@ -11,9 +11,40 @@ export type Profile = {
   role: Role
   requested_teacher?: boolean
   study_seconds?: number
+  is_banned?: boolean
+  banned_until?: string | null
+  ban_reason?: string | null
   created_at: string
-  /** Yalnızca istemci tarafında doldurulur (auth.users'tan) */
+  /** Yalnızca istemci tarafında veya yetkili RPC ile doldurulur (auth.users'tan) */
   email?: string | null
+}
+
+export type PublicProfileRecentQuiz = {
+  id: string
+  quiz_id: string
+  quiz_title: string
+  quiz_slug: string | null
+  score: number
+  total: number
+  percentage: number
+  duration_seconds: number | null
+  created_at: string
+}
+
+export type PublicProfile = {
+  id: string
+  full_name: string | null
+  avatar_url: string | null
+  role: Role
+  study_seconds: number
+  created_at: string
+  quiz_count: number
+  avg_score: number
+  recent_quizzes: PublicProfileRecentQuiz[]
+  email: string | null
+  is_banned: boolean
+  banned_until: string | null
+  ban_reason: string | null
 }
 
 export type AuthorSummary = Pick<Profile, 'id' | 'full_name' | 'avatar_url' | 'role'>

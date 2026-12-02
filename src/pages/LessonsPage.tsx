@@ -73,33 +73,50 @@ export function LessonsPage() {
           />
         ) : (
           <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-            {contents.data.map((item) => (
-              <Link key={item.id} to={`/dersler/${item.slug}`} className="card card-hover flex flex-col p-5">
-                <div className="flex items-center justify-between gap-2">
-                  {item.category ? <CategoryTag name={item.category.name} color={item.category.color} /> : <span />}
-                  <Badge tone="neutral">{contentTypeLabels[item.type]}</Badge>
-                </div>
-                <h2 className="mt-3 text-lg leading-snug font-bold text-ink">{item.title}</h2>
-                {item.summary && <p className="mt-2 line-clamp-3 flex-1 text-sm leading-relaxed text-muted">{item.summary}</p>}
-                {item.grade && (
-                  <div className="mt-4">
-                    <Badge tone="brand">{item.grade}</Badge>
+            {contents.data.map((item) => {
+              const authorId = item.author?.id || item.author_id
+              return (
+                <article key={item.id} className="card card-hover relative flex flex-col p-5">
+                  <div className="flex items-center justify-between gap-2">
+                    {item.category ? <CategoryTag name={item.category.name} color={item.category.color} /> : <span />}
+                    <Badge tone="neutral">{contentTypeLabels[item.type]}</Badge>
                   </div>
-                )}
-                <div className="mt-5 flex items-center justify-between border-t border-line pt-4 text-xs text-muted">
-                  <span className="inline-flex items-center gap-2 font-medium text-ink-soft">
-                    <Avatar name={item.author?.full_name} src={item.author?.avatar_url} size="sm" />
-                    {item.author?.full_name ?? 'Bi Ders!'}
-                  </span>
-                  <span className="inline-flex items-center gap-3">
-                    <span>{formatDate(item.published_at ?? item.created_at)}</span>
-                    <span className="inline-flex items-center gap-1">
-                      <Eye className="size-3.5" aria-hidden /> {formatNumber(item.view_count)}
+                  <h2 className="mt-3 text-lg leading-snug font-bold text-ink">
+                    <Link to={`/dersler/${item.slug}`} className="after:absolute after:inset-0 hover:underline">
+                      {item.title}
+                    </Link>
+                  </h2>
+                  {item.summary && <p className="mt-2 line-clamp-3 flex-1 text-sm leading-relaxed text-muted">{item.summary}</p>}
+                  {item.grade && (
+                    <div className="mt-4">
+                      <Badge tone="brand">{item.grade}</Badge>
+                    </div>
+                  )}
+                  <div className="mt-5 flex items-center justify-between border-t border-line pt-4 text-xs text-muted">
+                    {authorId ? (
+                      <Link
+                        to={`/profil/${authorId}`}
+                        className="relative z-10 inline-flex min-w-0 items-center gap-2 font-medium text-ink-soft transition hover:text-brand"
+                      >
+                        <Avatar name={item.author?.full_name} src={item.author?.avatar_url} size="sm" />
+                        <span className="truncate hover:underline">{item.author?.full_name ?? 'Bi Ders!'}</span>
+                      </Link>
+                    ) : (
+                      <span className="inline-flex items-center gap-2 font-medium text-ink-soft">
+                        <Avatar name={item.author?.full_name} src={item.author?.avatar_url} size="sm" />
+                        {item.author?.full_name ?? 'Bi Ders!'}
+                      </span>
+                    )}
+                    <span className="inline-flex shrink-0 items-center gap-3">
+                      <span>{formatDate(item.published_at ?? item.created_at)}</span>
+                      <span className="inline-flex items-center gap-1">
+                        <Eye className="size-3.5" aria-hidden /> {formatNumber(item.view_count)}
+                      </span>
                     </span>
-                  </span>
-                </div>
-              </Link>
-            ))}
+                  </div>
+                </article>
+              )
+            })}
           </div>
         )}
       </section>

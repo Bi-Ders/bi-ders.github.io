@@ -205,25 +205,42 @@ export function HomePage() {
             <EmptyState icon={<BookOpen className="size-6" />} title="Henüz içerik eklenmedi" description="Yakında yeni ders notları burada olacak." />
           ) : (
             <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-              {contents.data.map((item) => (
-                <Link key={item.id} to={`/dersler/${item.slug}`} className="card card-hover flex flex-col p-5">
-                  <div className="flex items-center justify-between gap-2">
-                    {item.category ? <CategoryTag name={item.category.name} color={item.category.color} /> : <span />}
-                    <Badge tone="neutral">{contentTypeLabels[item.type]}</Badge>
-                  </div>
-                  <h3 className="mt-3 text-lg leading-snug font-bold text-ink">{item.title}</h3>
-                  {item.summary && <p className="mt-2 line-clamp-3 flex-1 text-sm leading-relaxed text-muted">{item.summary}</p>}
-                  <div className="mt-5 flex items-center justify-between border-t border-line pt-4 text-xs text-muted">
-                    <span className="inline-flex items-center gap-2 font-medium text-ink-soft">
-                      <Avatar name={item.author?.full_name} src={item.author?.avatar_url} size="sm" />
-                      {item.author?.full_name ?? 'Bi Ders!'}
-                    </span>
-                    <span className="inline-flex items-center gap-1">
-                      <Eye className="size-3.5" aria-hidden /> {formatNumber(item.view_count)}
-                    </span>
-                  </div>
-                </Link>
-              ))}
+              {contents.data.map((item) => {
+                const authorId = item.author?.id || item.author_id
+                return (
+                  <article key={item.id} className="card card-hover relative flex flex-col p-5">
+                    <div className="flex items-center justify-between gap-2">
+                      {item.category ? <CategoryTag name={item.category.name} color={item.category.color} /> : <span />}
+                      <Badge tone="neutral">{contentTypeLabels[item.type]}</Badge>
+                    </div>
+                    <h3 className="mt-3 text-lg leading-snug font-bold text-ink">
+                      <Link to={`/dersler/${item.slug}`} className="after:absolute after:inset-0 hover:underline">
+                        {item.title}
+                      </Link>
+                    </h3>
+                    {item.summary && <p className="mt-2 line-clamp-3 flex-1 text-sm leading-relaxed text-muted">{item.summary}</p>}
+                    <div className="mt-5 flex items-center justify-between border-t border-line pt-4 text-xs text-muted">
+                      {authorId ? (
+                        <Link
+                          to={`/profil/${authorId}`}
+                          className="relative z-10 inline-flex min-w-0 items-center gap-2 font-medium text-ink-soft transition hover:text-brand"
+                        >
+                          <Avatar name={item.author?.full_name} src={item.author?.avatar_url} size="sm" />
+                          <span className="truncate hover:underline">{item.author?.full_name ?? 'Bi Ders!'}</span>
+                        </Link>
+                      ) : (
+                        <span className="inline-flex items-center gap-2 font-medium text-ink-soft">
+                          <Avatar name={item.author?.full_name} src={item.author?.avatar_url} size="sm" />
+                          {item.author?.full_name ?? 'Bi Ders!'}
+                        </span>
+                      )}
+                      <span className="inline-flex shrink-0 items-center gap-1">
+                        <Eye className="size-3.5" aria-hidden /> {formatNumber(item.view_count)}
+                      </span>
+                    </div>
+                  </article>
+                )
+              })}
             </div>
           )}
         </div>
@@ -258,29 +275,57 @@ export function HomePage() {
                 <EmptyState icon={<MessageSquare className="size-6" />} title="Henüz konu açılmadı" />
               </div>
             ) : (
-              topics.data.map((t) => (
-                <Link key={t.id} to={`/forum/${t.id}`} className="flex items-start gap-3.5 px-5 py-4 transition hover:bg-paper/70">
-                  <Avatar name={t.author?.full_name} src={t.author?.avatar_url} size="md" />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      {t.is_pinned && <Badge tone="sun">Sabit</Badge>}
-                      {t.is_solved && (
-                        <Badge tone="success">
-                          <CheckCircle2 className="size-3" aria-hidden /> Çözüldü
-                        </Badge>
-                      )}
-                      {t.category && <CategoryTag name={t.category.name} color={t.category.color} />}
+              topics.data.map((t) => {
+                const authorId = t.author?.id || t.author_id
+                const authorName = t.author?.full_name ?? 'Üye'
+                return (
+                  <article key={t.id} className="relative flex items-start gap-3.5 px-5 py-4 transition hover:bg-paper/70">
+                    {authorId ? (
+                      <Link
+                        to={`/profil/${authorId}`}
+                        aria-label={`${authorName} profili`}
+                        className="relative z-10 shrink-0 rounded-full transition hover:opacity-85"
+                      >
+                        <Avatar name={t.author?.full_name} src={t.author?.avatar_url} size="md" />
+                      </Link>
+                    ) : (
+                      <Avatar name={t.author?.full_name} src={t.author?.avatar_url} size="md" />
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {t.is_pinned && <Badge tone="sun">Sabit</Badge>}
+                        {t.is_solved && (
+                          <Badge tone="success">
+                            <CheckCircle2 className="size-3" aria-hidden /> Çözüldü
+                          </Badge>
+                        )}
+                        {t.category && <CategoryTag name={t.category.name} color={t.category.color} />}
+                      </div>
+                      <h3 className="mt-1 font-sans text-[15px] font-bold text-ink">
+                        <Link to={`/forum/${t.id}`} className="after:absolute after:inset-0 hover:underline">
+                          {t.title}
+                        </Link>
+                      </h3>
+                      <p className="mt-1 text-xs text-muted">
+                        {authorId ? (
+                          <Link
+                            to={`/profil/${authorId}`}
+                            className="relative z-10 font-semibold text-ink-soft hover:text-brand hover:underline"
+                          >
+                            {authorName}
+                          </Link>
+                        ) : (
+                          authorName
+                        )}{' '}
+                        · {timeAgo(t.last_activity_at)}
+                      </p>
                     </div>
-                    <h3 className="mt-1 font-sans text-[15px] font-bold text-ink">{t.title}</h3>
-                    <p className="mt-1 text-xs text-muted">
-                      {t.author?.full_name ?? 'Üye'} · {timeAgo(t.last_activity_at)}
-                    </p>
-                  </div>
-                  <div className="hidden shrink-0 items-center gap-1 rounded-lg bg-paper-deep px-2.5 py-1 text-xs font-bold text-ink-soft sm:flex">
-                    <MessageSquare className="size-3.5" aria-hidden /> {t.reply_count}
-                  </div>
-                </Link>
-              ))
+                    <div className="hidden shrink-0 items-center gap-1 rounded-lg bg-paper-deep px-2.5 py-1 text-xs font-bold text-ink-soft sm:flex">
+                      <MessageSquare className="size-3.5" aria-hidden /> {t.reply_count}
+                    </div>
+                  </article>
+                )
+              })
             )}
           </div>
         </div>

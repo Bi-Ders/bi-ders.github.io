@@ -1,6 +1,8 @@
-import { useState } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import {
+  AlertTriangle,
+  Ban,
   BookMarked,
   BookOpen,
   Check,
@@ -11,13 +13,17 @@ import {
   Mail,
   RotateCcw,
   ShieldAlert,
+  ShieldCheck,
   Trash2,
   Users,
   X,
 } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
-import { useAsync, usePageMeta } from '../hooks'
+import { useAsync, useLockBody, usePageMeta } from '../hooks'
 import {
+  adminBanUser,
+  adminDeleteUser,
+  adminUnbanUser,
   deleteContactMessage,
   getAdminStats,
   getAllProfiles,
@@ -30,8 +36,8 @@ import {
   reviewTeacherRequest,
   setUserRole,
 } from '../services/api'
-import { formatDate, roleLabels } from '../lib/utils'
-import type { AuthorSummary, PendingForumItem, Role } from '../types'
+import { cn, formatDate, formatDateTime, formatRemainingBanTime, isBanActive, roleLabels } from '../lib/utils'
+import type { AuthorSummary, PendingForumItem, Profile, Role } from '../types'
 import { ResourceManager } from '../components/admin/ResourceManager'
 import { ActivityManager } from '../components/admin/ActivityManager'
 import { QuizManager } from '../components/admin/QuizManager'
@@ -99,6 +105,8 @@ export function AdminPage() {
   const [busyKey, setBusyKey] = useState<string | null>(null)
   const [confirmMessageId, setConfirmMessageId] = useState<string | null>(null)
   const [confirmPurgeKey, setConfirmPurgeKey] = useState<string | null>(null)
+  const [banTarget, setBanTarget] = useState<Profile | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<Profile | null>(null)
 
   const currentAuthor: AuthorSummary = {
     id: profile?.id ?? user?.id ?? 'admin',
@@ -180,6 +188,67 @@ export function AdminPage() {
       setFeedback(action === 'restore' ? `${label} geri yüklendi ve forumda tekrar görünür.` : `${label} kalıcı olarak silindi.`)
     } catch (err) {
       setFeedback(`Hata: ${(err as Error).message}`)
+    } finally {
+      setBusyKey(null)
+    }
+  }
+
+  const handleBanSubmit = async (targetUser: Profile, reason: string, durationHours: number | null) => {
+    setFeedback(null)
+    setBusyKey(`ban:${targetUser.id}`)
+    try {
+      const res = await adminBanUser(targetUser.id, reason, durationHours, user?.id)
+      users.setData(
+        (prev) =>
+          prev?.map((u) =>
+            u.id === targetUser.id
+              ? {
+                  ...u,
+                  is_banned: res.is_banned,
+                  banned_until: res.banned_until,
+                  ban_reason: res.ban_reason,
+                }
+              : u,
+          ) ?? prev,
+      )
+      setBanTarget(null)
+      setFeedback(
+        `"${targetUser.full_name ?? targetUser.email ?? 'Kullanıcı'}" hesabı kısıtlandı (${formatRemainingBanTime(res.banned_until)}).`,
+      )
+    } finally {
+      setBusyKey(null)
+    }
+  }
+
+  const handleUnbanUser = async (targetUser: Profile) => {
+    setFeedback(null)
+    setBusyKey(`unban:${targetUser.id}`)
+    try {
+      await adminUnbanUser(targetUser.id)
+      users.setData(
+        (prev) =>
+          prev?.map((u) =>
+            u.id === targetUser.id ? { ...u, is_banned: false, banned_until: null, ban_reason: null } : u,
+          ) ?? prev,
+      )
+      setFeedback(`"${targetUser.full_name ?? targetUser.email ?? 'Kullanıcı'}" hesabının kısıtlaması kaldırıldı.`)
+    } catch (err) {
+      setFeedback(`Hata: ${(err as Error).message}`)
+    } finally {
+      setBusyKey(null)
+    }
+  }
+
+  const handleDeleteUserConfirm = async (targetUser: Profile) => {
+    setFeedback(null)
+    setBusyKey(`delete-user:${targetUser.id}`)
+    try {
+      await adminDeleteUser(targetUser.id, user?.id)
+      users.setData((prev) => prev?.filter((u) => u.id !== targetUser.id) ?? prev)
+      teacherRequests.setData((prev) => prev?.filter((u) => u.id !== targetUser.id) ?? prev)
+      setDeleteTarget(null)
+      stats.reload()
+      setFeedback(`"${targetUser.full_name ?? targetUser.email ?? 'Kullanıcı'}" hesabı kalıcı olarak silindi.`)
     } finally {
       setBusyKey(null)
     }
@@ -390,43 +459,132 @@ export function AdminPage() {
               <div className="p-5">
                 <ErrorState message={users.error} onRetry={users.reload} />
               </div>
+            ) : !users.data?.length ? (
+              <div className="p-6">
+                <EmptyState icon={<Users className="size-6" />} title="Kayıtlı kullanıcı bulunamadı" />
+              </div>
             ) : (
-              (users.data ?? []).map((u) => (
-                <div key={u.id} className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
-                  <div className="flex items-center gap-3">
-                    <Avatar name={u.full_name} src={u.avatar_url} size="sm" />
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <p className="font-semibold text-ink">{u.full_name ?? 'İsimsiz üye'}</p>
-                        {u.role === 'student' && u.requested_teacher && (
-                          <Badge tone="sun">Öğretmenlik Talebi</Badge>
+              users.data.map((u) => {
+                const isSelf = u.id === user?.id
+                const activelyBanned = isBanActive(u)
+                const unbanBusy = busyKey === `unban:${u.id}`
+                return (
+                  <div key={u.id} className="flex flex-col gap-4 px-5 py-4 lg:flex-row lg:items-center lg:justify-between">
+                    <div className="flex min-w-0 items-start gap-3">
+                      <Link
+                        to={`/profil/${u.id}`}
+                        aria-label={`${u.full_name ?? 'İsimsiz üye'} profiline git`}
+                        className="shrink-0 rounded-full transition hover:opacity-85"
+                      >
+                        <Avatar name={u.full_name} src={u.avatar_url} size="md" />
+                      </Link>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Link
+                            to={`/profil/${u.id}`}
+                            className="font-semibold text-ink hover:text-brand hover:underline"
+                          >
+                            {u.full_name ?? 'İsimsiz üye'}
+                          </Link>
+                          <RoleBadge role={u.role} />
+                          {activelyBanned ? (
+                            <Badge tone="danger">
+                              Kısıtlı ({formatRemainingBanTime(u.banned_until)})
+                            </Badge>
+                          ) : (
+                            <Badge tone="success">Aktif</Badge>
+                          )}
+                          {u.role === 'student' && u.requested_teacher && (
+                            <Badge tone="sun">Öğretmenlik Talebi</Badge>
+                          )}
+                          {isSelf && <Badge tone="neutral">Siz</Badge>}
+                        </div>
+
+                        <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted">
+                          <span className="inline-flex items-center gap-1 font-medium text-ink-soft">
+                            <Mail className="size-3.5 text-muted" aria-hidden />
+                            {u.email ?? 'E-posta bilgisi yok'}
+                          </span>
+                          {u.username && <span>· @{u.username}</span>}
+                          {u.school && <span>· {u.school}</span>}
+                          {u.grade && <span>· {u.grade}</span>}
+                          <span>· Kayıt: {formatDate(u.created_at)}</span>
+                        </p>
+
+                        {activelyBanned && (
+                          <p className="mt-1.5 rounded-lg border border-danger/30 bg-danger-soft/60 px-2.5 py-1 text-xs text-danger dark:border-red-500/40 dark:bg-red-950/40 dark:text-red-300">
+                            <strong>Kısıtlama sebebi:</strong> {u.ban_reason?.trim() || 'Belirtilmedi'}
+                            {u.banned_until ? ` · Bitiş: ${formatDateTime(u.banned_until)}` : ' · Süresiz'}
+                          </p>
                         )}
                       </div>
-                      <p className="text-xs text-muted">
-                        {[u.username ? `@${u.username}` : null, u.school, u.grade].filter(Boolean).join(' · ') ||
-                          formatDate(u.created_at)}
-                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 lg:shrink-0 lg:justify-end">
+                      <label className="sr-only" htmlFor={`role-${u.id}`}>
+                        Rol seç
+                      </label>
+                      <select
+                        id={`role-${u.id}`}
+                        value={u.role}
+                        disabled={isSelf}
+                        onChange={(e) => void handleRoleChange(u.id, e.target.value as Role)}
+                        className="h-9 rounded-xl border border-line-strong bg-card px-2.5 text-xs font-semibold text-ink disabled:opacity-50 dark:bg-[#0d1838]"
+                      >
+                        <option value="student">Öğrenci</option>
+                        <option value="teacher">Öğretmen</option>
+                        <option value="admin">Yönetici</option>
+                      </select>
+
+                      {!isSelf && (
+                        <>
+                          {activelyBanned ? (
+                            <>
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                loading={unbanBusy}
+                                onClick={() => void handleUnbanUser(u)}
+                                icon={<ShieldCheck className="size-3.5" aria-hidden />}
+                              >
+                                Kısıtlamayı Kaldır
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                disabled={unbanBusy}
+                                onClick={() => setBanTarget(u)}
+                                icon={<Ban className="size-3.5" aria-hidden />}
+                              >
+                                Kısıtla (Banla)
+                              </Button>
+                            </>
+                          ) : (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              onClick={() => setBanTarget(u)}
+                              icon={<Ban className="size-3.5 text-danger" aria-hidden />}
+                            >
+                              Kısıtla (Banla)
+                            </Button>
+                          )}
+
+                          <Button
+                            size="sm"
+                            variant="danger"
+                            disabled={unbanBusy}
+                            onClick={() => setDeleteTarget(u)}
+                            icon={<Trash2 className="size-3.5" aria-hidden />}
+                          >
+                            Hesabı Sil
+                          </Button>
+                        </>
+                      )}
                     </div>
                   </div>
-                  <div className="flex items-center gap-3">
-                    <RoleBadge role={u.role} />
-                    <label className="sr-only" htmlFor={`role-${u.id}`}>
-                      Rol seç
-                    </label>
-                    <select
-                      id={`role-${u.id}`}
-                      value={u.role}
-                      disabled={u.id === user?.id}
-                      onChange={(e) => void handleRoleChange(u.id, e.target.value as Role)}
-                      className="rounded-lg border border-line-strong bg-card px-2.5 py-1.5 text-xs font-semibold text-ink disabled:opacity-50 dark:bg-[#0d1838]"
-                    >
-                      <option value="student">Öğrenci</option>
-                      <option value="teacher">Öğretmen</option>
-                      <option value="admin">Yönetici</option>
-                    </select>
-                  </div>
-                </div>
-              ))
+                )
+              })
             )}
           </div>
         )}
@@ -456,9 +614,20 @@ export function AdminPage() {
                 return (
                   <div key={u.id} className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
                     <div className="flex items-center gap-3">
-                      <Avatar name={u.full_name} src={u.avatar_url} size="sm" />
+                      <Link
+                        to={`/profil/${u.id}`}
+                        aria-label={`${u.full_name ?? 'İsimsiz üye'} profiline git`}
+                        className="shrink-0 rounded-full transition hover:opacity-85"
+                      >
+                        <Avatar name={u.full_name} src={u.avatar_url} size="sm" />
+                      </Link>
                       <div>
-                        <p className="font-semibold text-ink">{u.full_name ?? 'İsimsiz üye'}</p>
+                        <Link
+                          to={`/profil/${u.id}`}
+                          className="font-semibold text-ink hover:text-brand hover:underline"
+                        >
+                          {u.full_name ?? 'İsimsiz üye'}
+                        </Link>
                         <dl className="mt-0.5 grid gap-x-4 text-xs text-muted sm:grid-cols-[auto_auto]">
                           <div>
                             <dt className="inline font-semibold text-ink-soft">Okul: </dt>
@@ -603,6 +772,262 @@ export function AdminPage() {
           </div>
         )}
       </section>
+
+      {banTarget && (
+        <BanUserModal
+          target={banTarget}
+          busy={busyKey === `ban:${banTarget.id}`}
+          onClose={() => {
+            if (busyKey !== `ban:${banTarget.id}`) setBanTarget(null)
+          }}
+          onSubmit={(reason, durationHours) => handleBanSubmit(banTarget, reason, durationHours)}
+        />
+      )}
+
+      {deleteTarget && (
+        <DeleteUserModal
+          target={deleteTarget}
+          busy={busyKey === `delete-user:${deleteTarget.id}`}
+          onClose={() => {
+            if (busyKey !== `delete-user:${deleteTarget.id}`) setDeleteTarget(null)
+          }}
+          onConfirm={() => handleDeleteUserConfirm(deleteTarget)}
+        />
+      )}
+    </div>
+  )
+}
+
+const BAN_DURATION_OPTIONS: Array<{ label: string; hours: number | null }> = [
+  { label: '24 Saat', hours: 24 },
+  { label: '3 Gün', hours: 72 },
+  { label: '7 Gün', hours: 168 },
+  { label: '30 Gün', hours: 720 },
+  { label: 'Süresiz', hours: null },
+]
+
+function BanUserModal({
+  target,
+  busy,
+  onClose,
+  onSubmit,
+}: {
+  target: Profile
+  busy: boolean
+  onClose: () => void
+  onSubmit: (reason: string, durationHours: number | null) => Promise<void>
+}) {
+  useLockBody(true)
+  const [reason, setReason] = useState(target.ban_reason ?? '')
+  const [durationHours, setDurationHours] = useState<number | null>(168)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !busy) onClose()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [busy, onClose])
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault()
+    setError(null)
+    const cleanReason = reason.trim()
+    if (cleanReason.length < 3) {
+      setError('Lütfen kısıtlama sebebini en az 3 karakter olacak şekilde yazın.')
+      return
+    }
+    try {
+      await onSubmit(cleanReason, durationHours)
+    } catch (err) {
+      setError((err as Error).message)
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4">
+      <div
+        className="absolute inset-0 animate-fade-in bg-[#091129]/60 backdrop-blur-[2px] dark:bg-[#050a1a]/80"
+        onClick={() => !busy && onClose()}
+        aria-hidden
+      />
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="ban-user-title"
+        className="relative max-h-[92dvh] w-full max-w-lg animate-pop-in overflow-y-auto rounded-t-3xl border border-danger/35 bg-paper p-6 shadow-[var(--shadow-pop)] sm:rounded-3xl sm:p-7"
+      >
+        <button
+          type="button"
+          onClick={onClose}
+          disabled={busy}
+          aria-label="Kapat"
+          className="absolute top-4 right-4 grid size-9 place-items-center rounded-xl text-muted hover:bg-ink/5 hover:text-ink disabled:opacity-50 dark:hover:bg-white/10"
+        >
+          <X className="size-5" />
+        </button>
+
+        <div className="flex items-center gap-3">
+          <span className="grid size-11 shrink-0 place-items-center rounded-2xl bg-danger text-white">
+            <Ban className="size-5" aria-hidden />
+          </span>
+          <div className="min-w-0 pr-8">
+            <p className="text-xs font-extrabold tracking-wider text-danger uppercase">Kullanıcı Kısıtlama</p>
+            <h2 id="ban-user-title" className="truncate text-xl font-extrabold text-ink">
+              {target.full_name ?? 'İsimsiz üye'}
+            </h2>
+          </div>
+        </div>
+
+        <p className="mt-2 text-xs text-muted">
+          {target.email ? `${target.email} · ` : ''}Kısıtlanan kullanıcı hesabına giriş yaptığında sebep ve kalan süre
+          bilgisini içeren kırmızı uyarı ekranıyla bilgilendirilir.
+        </p>
+
+        <form onSubmit={handleSubmit} className="mt-5 space-y-4">
+          <div>
+            <span className="label">Kısıtlama Süresi</span>
+            <div className="mt-1.5 grid grid-cols-2 gap-2 sm:grid-cols-5" role="radiogroup" aria-label="Kısıtlama süresi">
+              {BAN_DURATION_OPTIONS.map((opt) => {
+                const selected = durationHours === opt.hours
+                return (
+                  <button
+                    key={opt.label}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    disabled={busy}
+                    onClick={() => setDurationHours(opt.hours)}
+                    className={cn(
+                      'rounded-xl border px-3 py-2 text-xs font-bold transition',
+                      selected
+                        ? 'border-danger bg-danger text-white shadow-xs'
+                        : 'border-line-strong bg-card text-ink-soft hover:border-danger/50 hover:text-ink',
+                    )}
+                  >
+                    {opt.label}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="ban-reason" className="label">
+              Kısıtlama Sebebi <span className="text-danger" aria-hidden>*</span>
+            </label>
+            <textarea
+              id="ban-reason"
+              rows={3}
+              required
+              maxLength={500}
+              disabled={busy}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              placeholder="Örn: Topluluk kurallarına aykırı paylaşım / spam içerik…"
+              className="input resize-y"
+            />
+          </div>
+
+          {error && <Alert tone="error">{error}</Alert>}
+
+          <div className="flex flex-wrap justify-end gap-2 pt-2">
+            <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>
+              Vazgeç
+            </Button>
+            <Button type="submit" variant="danger" loading={busy} icon={<Ban className="size-4" aria-hidden />}>
+              Kısıtlamayı Uygula
+            </Button>
+          </div>
+        </form>
+      </div>
+    </div>
+  )
+}
+
+function DeleteUserModal({
+  target,
+  busy,
+  onClose,
+  onConfirm,
+}: {
+  target: Profile
+  busy: boolean
+  onClose: () => void
+  onConfirm: () => Promise<void>
+}) {
+  useLockBody(true)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !busy) onClose()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [busy, onClose])
+
+  const handleConfirm = async () => {
+    setError(null)
+    try {
+      await onConfirm()
+    } catch (err) {
+      setError((err as Error).message)
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4">
+      <div
+        className="absolute inset-0 animate-fade-in bg-[#091129]/60 backdrop-blur-[2px] dark:bg-[#050a1a]/80"
+        onClick={() => !busy && onClose()}
+        aria-hidden
+      />
+      <div
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="delete-user-title"
+        aria-describedby="delete-user-desc"
+        className="relative w-full max-w-md animate-pop-in rounded-t-3xl border-2 border-danger/50 bg-paper p-6 shadow-[var(--shadow-pop)] sm:rounded-3xl sm:p-7"
+      >
+        <div className="flex items-start gap-3.5">
+          <span className="grid size-11 shrink-0 place-items-center rounded-2xl bg-danger text-white">
+            <AlertTriangle className="size-5" aria-hidden />
+          </span>
+          <div className="min-w-0 flex-1">
+            <h2 id="delete-user-title" className="text-xl font-extrabold text-ink">
+              Hesabı Kalıcı Olarak Sil
+            </h2>
+            <p id="delete-user-desc" className="mt-2 text-sm leading-relaxed text-ink-soft">
+              <strong className="text-ink">{target.full_name ?? 'İsimsiz üye'}</strong>
+              {target.email ? ` (${target.email})` : ''} adlı kullanıcının hesabını ve bağlı tüm profil verilerini{' '}
+              <strong className="text-danger">kalıcı olarak silmek</strong> üzeresiniz. Bu işlem geri alınamaz.
+            </p>
+          </div>
+        </div>
+
+        {error && (
+          <Alert tone="error" className="mt-4">
+            {error}
+          </Alert>
+        )}
+
+        <div className="mt-6 flex flex-wrap justify-end gap-2">
+          <Button type="button" variant="secondary" disabled={busy} onClick={onClose}>
+            Vazgeç
+          </Button>
+          <Button
+            type="button"
+            variant="danger"
+            loading={busy}
+            onClick={() => void handleConfirm()}
+            icon={<Trash2 className="size-4" aria-hidden />}
+          >
+            Evet, Hesabı Sil
+          </Button>
+        </div>
+      </div>
     </div>
   )
 }

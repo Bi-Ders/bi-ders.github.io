@@ -258,11 +258,28 @@ export function ActivitiesPage() {
                     <p className="mt-2 line-clamp-3 flex-1 text-sm leading-relaxed text-muted">{item.description}</p>
 
                     <div className="mt-4 flex items-center justify-between border-t border-line pt-3 text-xs text-muted">
-                      <span className="inline-flex items-center gap-2 font-medium text-ink-soft">
-                        <Avatar name={item.author?.full_name} src={item.author?.avatar_url} size="sm" />
-                        <span className="truncate">{item.author?.full_name ?? 'Bi Ders!'}</span>
-                      </span>
-                      <span className="font-semibold">{formatNumber(plays)} oynanma</span>
+                      {item.author?.id ? (
+                        <Link
+                          to={`/profil/${item.author.id}`}
+                          className="group inline-flex min-w-0 items-center gap-2 font-medium text-ink-soft transition hover:text-brand"
+                        >
+                          <Avatar
+                            name={item.author.full_name}
+                            src={item.author.avatar_url}
+                            size="sm"
+                            className="transition group-hover:opacity-85"
+                          />
+                          <span className="truncate group-hover:underline">
+                            {item.author.full_name ?? 'Bi Ders!'}
+                          </span>
+                        </Link>
+                      ) : (
+                        <span className="inline-flex min-w-0 items-center gap-2 font-medium text-ink-soft">
+                          <Avatar name={item.author?.full_name} src={item.author?.avatar_url} size="sm" />
+                          <span className="truncate">{item.author?.full_name ?? 'Bi Ders!'}</span>
+                        </span>
+                      )}
+                      <span className="shrink-0 font-semibold">{formatNumber(plays)} oynanma</span>
                     </div>
 
                     <Button
