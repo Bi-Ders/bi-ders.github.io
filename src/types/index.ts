@@ -11,6 +11,11 @@ export type Profile = {
   role: Role
   requested_teacher?: boolean
   study_seconds?: number
+  current_streak?: number
+  longest_streak?: number
+  last_streak_date?: string | null
+  daily_study_seconds?: number
+  daily_study_date?: string | null
   is_banned?: boolean
   banned_until?: string | null
   ban_reason?: string | null
@@ -37,6 +42,8 @@ export type PublicProfile = {
   avatar_url: string | null
   role: Role
   study_seconds: number
+  current_streak: number
+  longest_streak: number
   created_at: string
   quiz_count: number
   avg_score: number
@@ -45,6 +52,15 @@ export type PublicProfile = {
   is_banned: boolean
   banned_until: string | null
   ban_reason: string | null
+}
+
+export type StudyProgressUpdate = {
+  study_seconds: number
+  daily_study_seconds?: number
+  daily_study_date?: string | null
+  current_streak?: number
+  longest_streak?: number
+  last_streak_date?: string | null
 }
 
 export type AuthorSummary = Pick<Profile, 'id' | 'full_name' | 'avatar_url' | 'role'>
@@ -183,6 +199,9 @@ export type QuizSubmissionResult = {
   duration_seconds: number
   details: QuizSubmissionDetail[]
   saved: boolean
+  current_streak?: number
+  longest_streak?: number
+  last_streak_date?: string | null
 }
 
 export type QuizResult = {
@@ -345,4 +364,49 @@ export type AdminStats = {
   activities: number
   books: number
   newMessages: number
+  openReports: number
+}
+
+export type NotificationType = 'forum_reply' | 'comment_like' | 'system'
+
+export type AppNotification = {
+  id: string
+  user_id: string
+  actor_id: string | null
+  type: NotificationType
+  title: string
+  body: string | null
+  link: string | null
+  is_read: boolean
+  created_at: string
+  actor?: AuthorSummary | null
+}
+
+export type ReportTargetType = 'forum_post' | 'forum_comment'
+export type ReportStatus = 'open' | 'resolved' | 'dismissed'
+
+export type ContentReport = {
+  id: string
+  reporter_id: string
+  target_type: ReportTargetType
+  target_id: string
+  target_user_id: string | null
+  reason: string
+  status: ReportStatus
+  created_at: string
+  reporter?: AuthorSummary | null
+  target_user?: AuthorSummary | null
+  target_preview?: {
+    title: string
+    excerpt: string
+    topic_id: string | null
+    exists: boolean
+  } | null
+}
+
+export type CreateReportInput = {
+  target_type: ReportTargetType
+  target_id: string
+  target_user_id?: string | null
+  reason: string
 }

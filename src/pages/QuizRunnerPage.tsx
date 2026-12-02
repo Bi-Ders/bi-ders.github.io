@@ -34,7 +34,7 @@ function formatClock(totalSeconds: number): string {
 
 export function QuizRunnerPage() {
   const { id = '' } = useParams()
-  const { user, openAuth } = useAuth()
+  const { user, openAuth, syncStreakProgress } = useAuth()
   const loaded = useAsync(() => getQuizWithQuestions(id), [id])
 
   usePageMeta(loaded.data?.quiz.title ?? 'Online Test', loaded.data?.quiz.description ?? undefined)
@@ -77,6 +77,7 @@ export function QuizRunnerPage() {
       questions={loaded.data.questions}
       userId={user?.id ?? null}
       onOpenLogin={() => openAuth('login')}
+      onStreakSync={syncStreakProgress}
     />
   )
 }
@@ -86,11 +87,17 @@ function QuizEngine({
   questions,
   userId,
   onOpenLogin,
+  onStreakSync,
 }: {
   quiz: Quiz
   questions: QuizQuestion[]
   userId: string | null
   onOpenLogin: () => void
+  onStreakSync: (patch: {
+    current_streak?: number
+    longest_streak?: number
+    last_streak_date?: string | null
+  }) => void
 }) {
   const totalLimitSec = (quiz.time_limit_minutes ?? 15) * 60
 
@@ -122,12 +129,19 @@ function QuizEngine({
     try {
       const res = await submitQuiz(quiz, questions, answers, elapsed, userId)
       setResult(res)
+      if (res.current_streak !== undefined || res.longest_streak !== undefined) {
+        onStreakSync({
+          current_streak: res.current_streak,
+          longest_streak: res.longest_streak,
+          last_streak_date: res.last_streak_date,
+        })
+      }
     } catch (err) {
       setSubmitError((err as Error).message)
     } finally {
       setSubmitting(false)
     }
-  }, [answers, questions, quiz, result, submitting, totalLimitSec, userId])
+  }, [answers, onStreakSync, questions, quiz, result, submitting, totalLimitSec, userId])
 
   // Geri sayım sayacı
   useEffect(() => {
@@ -157,12 +171,21 @@ function QuizEngine({
     if (!result || result.saved || !userId || savingAfterLoginRef.current) return
     savingAfterLoginRef.current = true
     submitQuiz(quiz, questions, answers, result.duration_seconds, userId)
-      .then((savedRes) => setResult(savedRes))
+      .then((savedRes) => {
+        setResult(savedRes)
+        if (savedRes.current_streak !== undefined || savedRes.longest_streak !== undefined) {
+          onStreakSync({
+            current_streak: savedRes.current_streak,
+            longest_streak: savedRes.longest_streak,
+            last_streak_date: savedRes.last_streak_date,
+          })
+        }
+      })
       .catch(() => undefined)
       .finally(() => {
         savingAfterLoginRef.current = false
       })
-  }, [userId, result, quiz, questions, answers])
+  }, [userId, result, quiz, questions, answers, onStreakSync])
 
   const selectOption = useCallback(
     (optionIdx: number) => {

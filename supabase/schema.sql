@@ -101,23 +101,28 @@ exception when duplicate_object then null; end $$;
 
 -- 3.1 PROFILES — auth.users ile birebir ilişkili kullanıcı profili
 create table if not exists public.profiles (
-  id                uuid primary key references auth.users (id) on delete cascade,
-  full_name         text check (char_length(full_name) <= 120),
-  username          text unique check (username ~ '^[a-z0-9_\.]{3,30}$'),
-  avatar_url        text constraint profiles_avatar_url_safe_chk check (private.is_safe_storage_or_http_url(avatar_url)),
-  bio               text check (char_length(bio) <= 500),
-  school            text check (char_length(school) <= 160),
-  grade             text check (char_length(grade) <= 40),
-  role              public.user_role not null default 'student',
-  requested_teacher boolean not null default false,
-  study_seconds     int not null default 0 constraint profiles_study_seconds_nonneg_chk check (study_seconds >= 0),
-  is_banned         boolean not null default false,
-  banned_until      timestamptz,
-  ban_reason        text,
-  created_at        timestamptz not null default now(),
-  updated_at        timestamptz not null default now()
+  id                  uuid primary key references auth.users (id) on delete cascade,
+  full_name           text check (char_length(full_name) <= 120),
+  username            text unique check (username ~ '^[a-z0-9_\.]{3,30}$'),
+  avatar_url          text constraint profiles_avatar_url_safe_chk check (private.is_safe_storage_or_http_url(avatar_url)),
+  bio                 text check (char_length(bio) <= 500),
+  school              text check (char_length(school) <= 160),
+  grade               text check (char_length(grade) <= 40),
+  role                public.user_role not null default 'student',
+  requested_teacher   boolean not null default false,
+  study_seconds       int not null default 0 constraint profiles_study_seconds_nonneg_chk check (study_seconds >= 0),
+  current_streak      int not null default 0 constraint profiles_current_streak_nonneg_chk check (current_streak >= 0),
+  longest_streak      int not null default 0 constraint profiles_longest_streak_nonneg_chk check (longest_streak >= 0),
+  last_streak_date    date,
+  daily_study_seconds int not null default 0 constraint profiles_daily_study_seconds_nonneg_chk check (daily_study_seconds >= 0),
+  daily_study_date    date,
+  is_banned           boolean not null default false,
+  banned_until        timestamptz,
+  ban_reason          text,
+  created_at          timestamptz not null default now(),
+  updated_at          timestamptz not null default now()
 );
-comment on table public.profiles is 'Kullanıcı profilleri. role: student (varsayılan), teacher, admin; requested_teacher: öğretmenlik başvurusu; study_seconds: toplam aktif çalışma süresi (sn); is_banned/banned_until/ban_reason: yönetici kısıtlaması.';
+comment on table public.profiles is 'Kullanıcı profilleri. role: student (varsayılan), teacher, admin; requested_teacher: öğretmenlik başvurusu; study_seconds/daily_study_*: çalışma süresi takibi; current_streak/longest_streak/last_streak_date: günlük seri; is_banned/banned_until/ban_reason: yönetici kısıtlaması.';
 
 -- 3.2 CATEGORIES — dersler / konular (Ortaokul müfredatı: Türkçe, Matematik, Fen Bilimleri, ...)
 create table if not exists public.categories (
@@ -325,30 +330,160 @@ create index if not exists contact_messages_user_idx          on public.contact_
 create index if not exists contact_messages_created_idx       on public.contact_messages (created_at desc);
 create index if not exists contact_messages_email_created_idx on public.contact_messages (lower(email), created_at desc);
 
--- 3.13 REPORTS — uygunsuz içerik şikâyetleri (moderasyon)
+-- 3.13 REPORTS — uygunsuz forum içerik şikâyetleri (moderasyon)
 create table if not exists public.reports (
-  id          uuid primary key default gen_random_uuid(),
-  reporter_id uuid not null references public.profiles (id) on delete cascade,
-  item_type   text not null check (item_type in ('content', 'forum_topic', 'forum_reply', 'book', 'quiz')),
-  item_id     uuid not null,
-  reason      text not null check (char_length(reason) between 5 and 1000),
-  status      public.report_status not null default 'open',
-  resolved_by uuid references public.profiles (id) on delete set null,
-  created_at  timestamptz not null default now(),
-  updated_at  timestamptz not null default now()
+  id             uuid primary key default gen_random_uuid(),
+  reporter_id    uuid not null constraint reports_reporter_id_fkey references public.profiles (id) on delete cascade,
+  target_type    text not null constraint reports_target_type_chk check (target_type in ('forum_post', 'forum_comment')),
+  target_id      uuid not null,
+  target_user_id uuid constraint reports_target_user_id_fkey references public.profiles (id) on delete set null,
+  reason         text not null constraint reports_reason_len_chk check (char_length(btrim(reason)) between 3 and 1000),
+  status         text not null default 'open' constraint reports_status_chk check (status in ('open', 'resolved', 'dismissed')),
+  created_at     timestamptz not null default now()
 );
-create index if not exists reports_status_idx      on public.reports (status, created_at desc);
-create index if not exists reports_reporter_idx    on public.reports (reporter_id);
-create index if not exists reports_resolved_by_idx on public.reports (resolved_by);
+
+-- 3.13b NOTIFICATIONS — uygulama içi bildirimler (forum yanıtı, yorum beğenisi, sistem)
+create table if not exists public.notifications (
+  id         uuid primary key default gen_random_uuid(),
+  user_id    uuid not null constraint notifications_user_id_fkey references public.profiles (id) on delete cascade,
+  actor_id   uuid constraint notifications_actor_id_fkey references public.profiles (id) on delete set null,
+  type       text not null constraint notifications_type_chk check (type in ('forum_reply', 'comment_like', 'system')),
+  title      text not null constraint notifications_title_len_chk check (char_length(btrim(title)) between 1 and 200),
+  body       text constraint notifications_body_len_chk check (body is null or char_length(body) <= 500),
+  link       text constraint notifications_link_safe_chk check (
+               link is null
+               or (
+                 char_length(link) between 1 and 500
+                 and link ~ '^/[a-zA-Z0-9._/#?=&-]+$'
+                 and link not like '//%'
+                 and link not like '%..%'
+               )
+             ),
+  is_read    boolean not null default false,
+  created_at timestamptz not null default now()
+);
+create index if not exists notifications_user_created_idx on public.notifications (user_id, created_at desc);
+create index if not exists notifications_user_unread_idx  on public.notifications (user_id, created_at desc) where not is_read;
+create index if not exists notifications_actor_idx        on public.notifications (actor_id);
 
 -- 3.14 MEVCUT VERİTABANLARI İÇİN İDEMPOTENT SÜTUN, URL VE JSONB KISIT EŞİTLEMESİ
 alter table public.profiles add column if not exists requested_teacher boolean not null default false;
 alter table public.profiles add column if not exists study_seconds int not null default 0;
+alter table public.profiles add column if not exists current_streak int not null default 0;
+alter table public.profiles add column if not exists longest_streak int not null default 0;
+alter table public.profiles add column if not exists last_streak_date date;
+alter table public.profiles add column if not exists daily_study_seconds int not null default 0;
+alter table public.profiles add column if not exists daily_study_date date;
 alter table public.profiles add column if not exists is_banned boolean not null default false;
 alter table public.profiles add column if not exists banned_until timestamptz;
 alter table public.profiles add column if not exists ban_reason text;
 create index if not exists profiles_requested_teacher_idx on public.profiles (created_at desc) where requested_teacher and role = 'student';
 create index if not exists profiles_is_banned_idx on public.profiles (banned_until) where is_banned;
+
+-- Eski reports tablosu şemasından yeni target_type / target_id yapısına idempotent geçiş
+drop trigger if exists reports_updated_at on public.reports;
+drop index if exists public.reports_resolved_by_idx;
+do $$
+declare
+  c record;
+begin
+  alter table public.reports add column if not exists target_type text;
+  alter table public.reports add column if not exists target_id uuid;
+  alter table public.reports add column if not exists target_user_id uuid references public.profiles (id) on delete set null;
+
+  if exists (
+    select 1 from information_schema.columns
+     where table_schema = 'public' and table_name = 'reports' and column_name = 'item_type'
+  ) then
+    execute $sql$
+      update public.reports
+         set target_type = case item_type
+                             when 'forum_topic' then 'forum_post'
+                             when 'forum_reply' then 'forum_comment'
+                             else null
+                           end
+       where target_type is null
+    $sql$;
+    delete from public.reports where target_type is null;
+    alter table public.reports drop column if exists item_type;
+  end if;
+
+  if exists (
+    select 1 from information_schema.columns
+     where table_schema = 'public' and table_name = 'reports' and column_name = 'item_id'
+  ) then
+    execute 'update public.reports set target_id = item_id where target_id is null';
+    delete from public.reports where target_id is null;
+    alter table public.reports drop column if exists item_id;
+  end if;
+
+  alter table public.reports drop column if exists resolved_by;
+  alter table public.reports drop column if exists updated_at;
+
+  if exists (
+    select 1 from information_schema.columns
+     where table_schema = 'public'
+       and table_name = 'reports'
+       and column_name = 'status'
+       and data_type <> 'text'
+  ) then
+    drop policy if exists "reports_insert_auth" on public.reports;
+    alter table public.reports alter column status drop default;
+    alter table public.reports
+      alter column status type text
+      using (
+        case
+          when status::text in ('open', 'resolved', 'dismissed') then status::text
+          else 'open'
+        end
+      );
+    alter table public.reports alter column status set default 'open';
+  end if;
+
+  for c in
+    select conname
+      from pg_constraint
+     where conrelid = 'public.reports'::regclass
+       and contype = 'c'
+       and conname not in ('reports_target_type_chk', 'reports_reason_len_chk', 'reports_status_chk')
+  loop
+    execute format('alter table public.reports drop constraint if exists %I', c.conname);
+  end loop;
+
+  alter table public.reports alter column target_type set not null;
+  alter table public.reports alter column target_id set not null;
+  alter table public.reports alter column status set default 'open';
+  alter table public.reports alter column status set not null;
+
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'reports_target_type_chk' and conrelid = 'public.reports'::regclass
+  ) then
+    alter table public.reports
+      add constraint reports_target_type_chk check (target_type in ('forum_post', 'forum_comment'));
+  end if;
+
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'reports_reason_len_chk' and conrelid = 'public.reports'::regclass
+  ) then
+    alter table public.reports
+      add constraint reports_reason_len_chk check (char_length(btrim(reason)) between 3 and 1000);
+  end if;
+
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'reports_status_chk' and conrelid = 'public.reports'::regclass
+  ) then
+    alter table public.reports
+      add constraint reports_status_chk check (status in ('open', 'resolved', 'dismissed'));
+  end if;
+end $$;
+
+create index if not exists reports_status_idx      on public.reports (status, created_at desc);
+create index if not exists reports_reporter_idx    on public.reports (reporter_id);
+create index if not exists reports_target_idx      on public.reports (target_type, target_id);
+create index if not exists reports_target_user_idx on public.reports (target_user_id);
 
 alter table public.contents      add column if not exists download_count int not null default 0;
 alter table public.forum_topics  add column if not exists deletion_requested_at timestamptz;
@@ -369,6 +504,30 @@ begin
   ) then
     alter table public.profiles
       add constraint profiles_study_seconds_nonneg_chk check (study_seconds >= 0);
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'profiles_current_streak_nonneg_chk'
+       and conrelid = 'public.profiles'::regclass
+  ) then
+    alter table public.profiles
+      add constraint profiles_current_streak_nonneg_chk check (current_streak >= 0);
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'profiles_longest_streak_nonneg_chk'
+       and conrelid = 'public.profiles'::regclass
+  ) then
+    alter table public.profiles
+      add constraint profiles_longest_streak_nonneg_chk check (longest_streak >= 0);
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'profiles_daily_study_seconds_nonneg_chk'
+       and conrelid = 'public.profiles'::regclass
+  ) then
+    alter table public.profiles
+      add constraint profiles_daily_study_seconds_nonneg_chk check (daily_study_seconds >= 0);
   end if;
   if not exists (
     select 1 from pg_constraint
@@ -524,6 +683,105 @@ grant execute on function private.is_staff() to authenticated, anon;
 revoke all on function private.is_service_context() from public;
 grant execute on function private.is_service_context() to authenticated, anon;
 
+-- Aktif kısıtlama (ban) kontrolü: admin olmayan ve süresi dolmamış banlı üyeler için true döner
+create or replace function private.is_active_banned()
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select coalesce(
+    (
+      select p.is_banned
+         and (p.banned_until is null or p.banned_until > now())
+         and p.role <> 'admin'
+        from public.profiles p
+       where p.id = (select auth.uid())
+    ),
+    false
+  );
+$$;
+
+revoke all on function private.is_active_banned() from public;
+grant execute on function private.is_active_banned() to authenticated, anon;
+
+-- Kullanıcının bugün veya dün aktif serisi varsa mevcut seriyi, aksi halde 0 döner
+create or replace function private.effective_streak(
+  p_current_streak int,
+  p_last_streak_date date
+)
+returns int
+language sql
+stable
+set search_path = ''
+as $$
+  select case
+    when p_last_streak_date is null then 0
+    when p_last_streak_date >= ((now() at time zone 'Europe/Istanbul')::date - 1)
+      then greatest(coalesce(p_current_streak, 0), 0)
+    else 0
+  end;
+$$;
+
+revoke all on function private.effective_streak(int, date) from public;
+grant execute on function private.effective_streak(int, date) to authenticated, anon;
+
+-- Günlük seri aktivite kaydı (en az 300 sn çalışma veya en az 1 test çözülünce çağrılır)
+create or replace function private.record_daily_streak_activity(p_user_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_today     date := (now() at time zone 'Europe/Istanbul')::date;
+  v_cur       int;
+  v_long      int;
+  v_last      date;
+  v_next_cur  int;
+  v_next_long int;
+begin
+  if p_user_id is null then
+    return;
+  end if;
+
+  select p.current_streak, p.longest_streak, p.last_streak_date
+    into v_cur, v_long, v_last
+    from public.profiles p
+   where p.id = p_user_id
+     for update;
+
+  if not found then
+    return;
+  end if;
+
+  if v_last = v_today then
+    v_next_cur := greatest(coalesce(v_cur, 0), 1);
+  elsif v_last = (v_today - 1) then
+    v_next_cur := greatest(coalesce(v_cur, 0), 0) + 1;
+  elsif v_last is not null and v_last > v_today then
+    v_next_cur := greatest(coalesce(v_cur, 0), 1);
+  else
+    v_next_cur := 1;
+  end if;
+
+  v_next_long := greatest(coalesce(v_long, 0), v_next_cur);
+
+  if v_last is distinct from v_today
+     or v_cur is distinct from v_next_cur
+     or v_long is distinct from v_next_long then
+    update public.profiles
+       set current_streak   = v_next_cur,
+           longest_streak   = v_next_long,
+           last_streak_date = greatest(coalesce(v_last, v_today), v_today)
+     where id = p_user_id;
+  end if;
+end;
+$$;
+
+revoke all on function private.record_daily_streak_activity(uuid) from public, anon, authenticated;
+
 
 -- ---------------------------------------------------------------------
 -- 5. TETİKLEYİCİLER
@@ -582,8 +840,8 @@ create trigger on_auth_user_created
   after insert on auth.users
   for each row execute function private.handle_new_user();
 
--- 5.2 Rol yükseltme, çalışma süresi ve ban alanı koruması: yalnızca admin (veya service_role / SECURITY DEFINER RPC)
---     rol, study_seconds ve kısıtlama alanlarını değiştirebilir.
+-- 5.2 Rol yükseltme, çalışma süresi, seri ve ban alanı koruması: yalnızca admin (veya service_role / SECURITY DEFINER RPC)
+--     rol, study_seconds, günlük seri ve kısıtlama alanlarını değiştirebilir.
 -- Bilinçli olarak SECURITY INVOKER: current_user çağıran rolü (authenticated) göstermeli.
 create or replace function private.protect_profile_role()
 returns trigger
@@ -598,6 +856,11 @@ begin
         new.role := 'student';
       end if;
       new.study_seconds := 0;
+      new.current_streak := 0;
+      new.longest_streak := 0;
+      new.last_streak_date := null;
+      new.daily_study_seconds := 0;
+      new.daily_study_date := null;
       if new.is_banned or new.banned_until is not null or new.ban_reason is not null then
         raise exception 'Kısıtlama alanlarını ayarlama yetkiniz yok.' using errcode = '42501';
       end if;
@@ -608,10 +871,17 @@ begin
        and not private.is_service_context() then
       raise exception 'Rol değiştirme yetkiniz yok.' using errcode = '42501';
     end if;
-    if new.study_seconds is distinct from old.study_seconds
-       and not private.is_admin()
-       and not private.is_service_context() then
-      raise exception 'Çalışma süresi doğrudan değiştirilemez.' using errcode = '42501';
+    if (
+      new.study_seconds is distinct from old.study_seconds
+      or new.current_streak is distinct from old.current_streak
+      or new.longest_streak is distinct from old.longest_streak
+      or new.last_streak_date is distinct from old.last_streak_date
+      or new.daily_study_seconds is distinct from old.daily_study_seconds
+      or new.daily_study_date is distinct from old.daily_study_date
+    )
+    and not private.is_admin()
+    and not private.is_service_context() then
+      raise exception 'Çalışma süresi ve seri alanları doğrudan değiştirilemez.' using errcode = '42501';
     end if;
     if (
       new.is_banned is distinct from old.is_banned
@@ -967,12 +1237,251 @@ do $$
 declare
   t text;
 begin
-  foreach t in array array['profiles', 'contents', 'forum_topics', 'forum_replies', 'quizzes', 'books', 'reports']
+  foreach t in array array['profiles', 'contents', 'forum_topics', 'forum_replies', 'quizzes', 'books']
   loop
     execute format('drop trigger if exists %I_updated_at on public.%I', t, t);
     execute format('create trigger %I_updated_at before update on public.%I for each row execute function private.set_updated_at()', t, t);
   end loop;
 end $$;
+
+-- 5.8b Bildirim alan koruması ve otomatik forum bildirim tetikleyicileri
+create or replace function private.protect_notification_fields()
+returns trigger
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+begin
+  if private.is_service_context() then
+    return new;
+  end if;
+
+  if new.user_id is distinct from old.user_id
+     or new.actor_id is distinct from old.actor_id
+     or new.type is distinct from old.type
+     or new.title is distinct from old.title
+     or new.body is distinct from old.body
+     or new.link is distinct from old.link
+     or new.created_at is distinct from old.created_at then
+    raise exception 'Bildirim içeriği değiştirilemez.' using errcode = '42501';
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists notifications_protect_fields on public.notifications;
+create trigger notifications_protect_fields
+  before update on public.notifications
+  for each row execute function private.protect_notification_fields();
+
+create or replace function private.notify_on_forum_reply()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_topic_owner uuid;
+  v_topic_title text;
+  v_is_hidden   boolean;
+  v_actor_name  text;
+begin
+  select t.author_id, t.title, (t.is_hidden or t.deletion_requested_at is not null)
+    into v_topic_owner, v_topic_title, v_is_hidden
+    from public.forum_topics t
+   where t.id = new.topic_id;
+
+  if v_topic_owner is null or v_is_hidden or v_topic_owner = new.author_id then
+    return null;
+  end if;
+
+  select coalesce(nullif(btrim(p.full_name), ''), 'Bir üye')
+    into v_actor_name
+    from public.profiles p
+   where p.id = new.author_id;
+
+  insert into public.notifications (user_id, actor_id, type, title, body, link)
+  values (
+    v_topic_owner,
+    new.author_id,
+    'forum_reply',
+    left(coalesce(v_actor_name, 'Bir üye') || ' konuna yanıt yazdı', 200),
+    left(btrim(coalesce(v_topic_title, 'Forum') || ' — ' || coalesce(new.body, '')), 300),
+    '/forum/' || new.topic_id::text || '#yorum-' || new.id::text
+  );
+
+  return null;
+end;
+$$;
+
+revoke all on function private.notify_on_forum_reply() from public, anon, authenticated;
+
+drop trigger if exists forum_replies_notify on public.forum_replies;
+create trigger forum_replies_notify
+  after insert on public.forum_replies
+  for each row execute function private.notify_on_forum_reply();
+
+create or replace function private.notify_on_forum_like()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_owner_id   uuid;
+  v_topic_id   uuid;
+  v_excerpt    text;
+  v_actor_name text;
+  v_title      text;
+  v_link       text;
+begin
+  if new.target_type = 'reply' then
+    select r.author_id, r.topic_id, r.body
+      into v_owner_id, v_topic_id, v_excerpt
+      from public.forum_replies r
+     where r.id = new.target_id
+       and not r.is_hidden
+       and r.deletion_requested_at is null;
+
+    if v_owner_id is null or v_topic_id is null or v_owner_id = new.user_id then
+      return null;
+    end if;
+
+    v_link := '/forum/' || v_topic_id::text || '#yorum-' || new.target_id::text;
+  elsif new.target_type = 'topic' then
+    select t.author_id, t.id, t.title
+      into v_owner_id, v_topic_id, v_excerpt
+      from public.forum_topics t
+     where t.id = new.target_id
+       and not t.is_hidden
+       and t.deletion_requested_at is null;
+
+    if v_owner_id is null or v_topic_id is null or v_owner_id = new.user_id then
+      return null;
+    end if;
+
+    v_link := '/forum/' || v_topic_id::text;
+  else
+    return null;
+  end if;
+
+  if exists (
+    select 1
+      from public.notifications n
+     where n.user_id = v_owner_id
+       and n.actor_id = new.user_id
+       and n.type = 'comment_like'
+       and n.link = v_link
+       and n.created_at > now() - interval '1 hour'
+  ) then
+    return null;
+  end if;
+
+  select coalesce(nullif(btrim(p.full_name), ''), 'Bir üye')
+    into v_actor_name
+    from public.profiles p
+   where p.id = new.user_id;
+
+  v_title := case
+    when new.target_type = 'reply' then left(coalesce(v_actor_name, 'Bir üye') || ' yorumunu beğendi', 200)
+    else left(coalesce(v_actor_name, 'Bir üye') || ' gönderini beğendi', 200)
+  end;
+
+  insert into public.notifications (user_id, actor_id, type, title, body, link)
+  values (
+    v_owner_id,
+    new.user_id,
+    'comment_like',
+    v_title,
+    left(btrim(coalesce(v_excerpt, '')), 240),
+    v_link
+  );
+
+  return null;
+end;
+$$;
+
+revoke all on function private.notify_on_forum_like() from public, anon, authenticated;
+
+drop trigger if exists forum_likes_notify on public.forum_likes;
+create trigger forum_likes_notify
+  after insert on public.forum_likes
+  for each row execute function private.notify_on_forum_like();
+
+-- 5.8c Rapor doğrulama + hız sınırı ve test sonucu günlük seri tetikleyicisi
+create or replace function private.prepare_report_insert()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_uid         uuid := coalesce(new.reporter_id, (select auth.uid()));
+  v_real_author uuid;
+  v_recent_cnt  int := 0;
+begin
+  if not private.is_service_context() then
+    new.created_at := now();
+    new.status := 'open';
+    new.reason := left(btrim(coalesce(new.reason, '')), 1000);
+
+    if v_uid is not null then
+      select count(*)
+        into v_recent_cnt
+        from public.reports r
+       where r.reporter_id = v_uid
+         and r.created_at > now() - interval '1 minute';
+
+      if v_recent_cnt >= 5 then
+        raise exception 'Çok sık rapor gönderiyorsunuz. Lütfen bir dakika bekleyip tekrar deneyin.'
+          using errcode = 'P0001';
+      end if;
+    end if;
+  end if;
+
+  if new.target_type = 'forum_post' then
+    select t.author_id into v_real_author from public.forum_topics t where t.id = new.target_id;
+    if not found then
+      raise exception 'Şikayet edilen forum gönderisi bulunamadı.' using errcode = 'P0002';
+    end if;
+  elsif new.target_type = 'forum_comment' then
+    select r.author_id into v_real_author from public.forum_replies r where r.id = new.target_id;
+    if not found then
+      raise exception 'Şikayet edilen yorum bulunamadı.' using errcode = 'P0002';
+    end if;
+  end if;
+
+  new.target_user_id := coalesce(v_real_author, new.target_user_id);
+  return new;
+end;
+$$;
+
+revoke all on function private.prepare_report_insert() from public, anon, authenticated;
+
+drop trigger if exists reports_prepare_insert on public.reports;
+create trigger reports_prepare_insert
+  before insert on public.reports
+  for each row execute function private.prepare_report_insert();
+
+create or replace function private.handle_quiz_result_streak()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  perform private.record_daily_streak_activity(new.user_id);
+  return null;
+end;
+$$;
+
+revoke all on function private.handle_quiz_result_streak() from public, anon, authenticated;
+
+drop trigger if exists quiz_results_streak on public.quiz_results;
+create trigger quiz_results_streak
+  after insert on public.quiz_results
+  for each row execute function private.handle_quiz_result_streak();
 
 -- 5.9 İletişim formu (contact_messages) dakikalık hız sınırı tetikleyicisi
 create or replace function private.enforce_contact_message_rate_limit()
@@ -1073,6 +1582,9 @@ declare
   v_raw_val       jsonb;
   v_raw_text      text;
   v_choice        int;
+  v_cur_streak    int   := 0;
+  v_long_streak   int   := 0;
+  v_last_streak   date  := null;
 begin
   if v_user is null then
     raise exception 'Test göndermek için giriş yapmalısınız.' using errcode = '42501';
@@ -1151,11 +1663,24 @@ begin
   values (p_quiz_id, v_user, v_score, v_total, v_clean_answers, v_duration)
   returning id into v_result;
 
+  perform private.record_daily_streak_activity(v_user);
+
+  select
+    private.effective_streak(p.current_streak, p.last_streak_date),
+    greatest(coalesce(p.longest_streak, 0), 0),
+    p.last_streak_date
+  into v_cur_streak, v_long_streak, v_last_streak
+  from public.profiles p
+  where p.id = v_user;
+
   return jsonb_build_object(
-    'result_id', v_result,
-    'score',     v_score,
-    'total',     v_total,
-    'details',   v_details
+    'result_id',        v_result,
+    'score',            v_score,
+    'total',            v_total,
+    'details',          v_details,
+    'current_streak',   coalesce(v_cur_streak, 0),
+    'longest_streak',   coalesce(v_long_streak, 0),
+    'last_streak_date', v_last_streak
   );
 end;
 $$;
@@ -1221,6 +1746,10 @@ declare
 begin
   if v_uid is null or not private.is_staff() then
     raise exception 'Bu işlem için öğretmen yetkisi gerekir.' using errcode = '42501';
+  end if;
+
+  if not private.is_admin() and private.is_active_banned() then
+    raise exception 'Hesabınız kısıtlandığı için bu işlemi gerçekleştiremezsiniz.' using errcode = '42501';
   end if;
 
   if p_item_type = 'topic' then
@@ -1331,6 +1860,10 @@ begin
     raise exception 'Beğenmek için giriş yapmalısınız.' using errcode = '42501';
   end if;
 
+  if not private.is_admin() and private.is_active_banned() then
+    raise exception 'Hesabınız kısıtlandığı için beğeni işlemi yapamazsınız.' using errcode = '42501';
+  end if;
+
   if p_target_id is null or p_target_type not in ('topic', 'reply') then
     raise exception 'Geçersiz beğeni hedefi.' using errcode = '22023';
   end if;
@@ -1400,34 +1933,68 @@ $$;
 revoke all on function public.toggle_forum_like(text, uuid) from public, anon;
 grant execute on function public.toggle_forum_like(text, uuid) to authenticated;
 
--- 6.6 Kullanıcı çalışma süresi sayacı (yalnızca giriş yapmış kullanıcı kendi süresini 1–120 sn artırabilir)
+-- 6.6 Kullanıcı çalışma süresi ve günlük seri sayacı (gün içinde >= 300 sn olunca seriyi günceller)
+drop function if exists public.increment_study_seconds(int);
+
 create or replace function public.increment_study_seconds(p_seconds int)
-returns int
+returns jsonb
 language plpgsql
 security definer
 set search_path = ''
 as $$
 declare
-  v_uid   uuid := (select auth.uid());
-  v_delta int;
-  v_total int;
+  v_uid        uuid := (select auth.uid());
+  v_today      date := (now() at time zone 'Europe/Istanbul')::date;
+  v_delta      int;
+  v_total      int  := 0;
+  v_daily      int  := 0;
+  v_daily_date date := null;
+  v_cur        int  := 0;
+  v_long       int  := 0;
+  v_last       date := null;
 begin
   if v_uid is null then
     raise exception 'Çalışma süresini güncellemek için giriş yapmalısınız.' using errcode = '42501';
   end if;
 
-  if p_seconds is null then
-    return coalesce((select study_seconds from public.profiles where id = v_uid), 0);
+  if p_seconds is not null then
+    v_delta := least(greatest(p_seconds, 1), 120);
+
+    update public.profiles p
+       set study_seconds = p.study_seconds + v_delta,
+           daily_study_seconds = case
+             when p.daily_study_date = v_today then p.daily_study_seconds + v_delta
+             else v_delta
+           end,
+           daily_study_date = v_today
+     where p.id = v_uid
+    returning p.study_seconds, p.daily_study_seconds, p.daily_study_date
+         into v_total, v_daily, v_daily_date;
+
+    if coalesce(v_daily, 0) >= 300 then
+      perform private.record_daily_streak_activity(v_uid);
+    end if;
   end if;
 
-  v_delta := least(greatest(p_seconds, 1), 120);
+  select
+    coalesce(p.study_seconds, 0),
+    case when p.daily_study_date = v_today then coalesce(p.daily_study_seconds, 0) else 0 end,
+    p.daily_study_date,
+    private.effective_streak(p.current_streak, p.last_streak_date),
+    greatest(coalesce(p.longest_streak, 0), 0),
+    p.last_streak_date
+  into v_total, v_daily, v_daily_date, v_cur, v_long, v_last
+  from public.profiles p
+  where p.id = v_uid;
 
-  update public.profiles
-     set study_seconds = study_seconds + v_delta
-   where id = v_uid
-  returning study_seconds into v_total;
-
-  return coalesce(v_total, 0);
+  return jsonb_build_object(
+    'study_seconds',       coalesce(v_total, 0),
+    'daily_study_seconds', coalesce(v_daily, 0),
+    'daily_study_date',    v_daily_date,
+    'current_streak',      coalesce(v_cur, 0),
+    'longest_streak',      coalesce(v_long, 0),
+    'last_streak_date',    v_last
+  );
 end;
 $$;
 
@@ -1448,6 +2015,8 @@ declare
   v_can_view_private boolean := false;
   v_profile          record;
   v_study_seconds    int     := 0;
+  v_current_streak   int     := 0;
+  v_longest_streak   int     := 0;
   v_quiz_count       int     := 0;
   v_avg_score        int     := 0;
   v_recent_quizzes   jsonb   := '[]'::jsonb;
@@ -1466,6 +2035,9 @@ begin
     p.avatar_url,
     p.role,
     p.study_seconds,
+    p.current_streak,
+    p.longest_streak,
+    p.last_streak_date,
     p.created_at,
     p.is_banned,
     p.banned_until,
@@ -1480,6 +2052,8 @@ begin
 
   v_can_view_private := v_caller_id is not null and (v_caller_id = p_user_id or private.is_admin());
   v_study_seconds    := greatest(coalesce(v_profile.study_seconds, 0), 0);
+  v_current_streak   := private.effective_streak(v_profile.current_streak, v_profile.last_streak_date);
+  v_longest_streak   := greatest(coalesce(v_profile.longest_streak, 0), v_current_streak);
 
   select
     count(*)::int,
@@ -1550,6 +2124,8 @@ begin
     'avatar_url',     v_profile.avatar_url,
     'role',           v_profile.role,
     'study_seconds',  v_study_seconds,
+    'current_streak', v_current_streak,
+    'longest_streak', v_longest_streak,
     'created_at',     v_profile.created_at,
     'quiz_count',     v_quiz_count,
     'avg_score',      v_avg_score,
@@ -1724,6 +2300,9 @@ begin
           p.role,
           p.requested_teacher,
           p.study_seconds,
+          private.effective_streak(p.current_streak, p.last_streak_date) as current_streak,
+          greatest(coalesce(p.longest_streak, 0), 0) as longest_streak,
+          p.last_streak_date,
           p.is_banned,
           p.banned_until,
           p.ban_reason,
@@ -1761,6 +2340,7 @@ alter table public.books             enable row level security;
 alter table public.favorites         enable row level security;
 alter table public.contact_messages  enable row level security;
 alter table public.reports           enable row level security;
+alter table public.notifications     enable row level security;
 
 -- 7.1 PROFILES
 -- KVKK Koruması: anon rolü public.profiles tablosundan yalnızca (id, full_name, avatar_url, role)
@@ -1777,13 +2357,23 @@ create policy "profiles_select_public" on public.profiles
 drop policy if exists "profiles_insert_self" on public.profiles;
 create policy "profiles_insert_self" on public.profiles
   for insert to authenticated
-  with check (id = (select auth.uid()) and role = 'student');
+  with check (
+    id = (select auth.uid())
+    and role = 'student'
+    and not (select private.is_active_banned())
+  );
 
 drop policy if exists "profiles_update_self_or_admin" on public.profiles;
 create policy "profiles_update_self_or_admin" on public.profiles
   for update to authenticated
-  using (id = (select auth.uid()) or (select private.is_admin()))
-  with check (id = (select auth.uid()) or (select private.is_admin()));
+  using (
+    (select private.is_admin())
+    or (id = (select auth.uid()) and not (select private.is_active_banned()))
+  )
+  with check (
+    (select private.is_admin())
+    or (id = (select auth.uid()) and not (select private.is_active_banned()))
+  );
 
 drop policy if exists "profiles_delete_admin" on public.profiles;
 create policy "profiles_delete_admin" on public.profiles
@@ -1822,18 +2412,33 @@ create policy "contents_select_published_or_owner" on public.contents
 drop policy if exists "contents_insert_staff" on public.contents;
 create policy "contents_insert_staff" on public.contents
   for insert to authenticated
-  with check ((select private.is_staff()) and author_id = (select auth.uid()));
+  with check (
+    author_id = (select auth.uid())
+    and (
+      (select private.is_admin())
+      or ((select private.is_staff()) and not (select private.is_active_banned()))
+    )
+  );
 
 drop policy if exists "contents_update_owner_or_admin" on public.contents;
 create policy "contents_update_owner_or_admin" on public.contents
   for update to authenticated
-  using ((author_id = (select auth.uid()) and (select private.is_staff())) or (select private.is_admin()))
-  with check ((author_id = (select auth.uid()) and (select private.is_staff())) or (select private.is_admin()));
+  using (
+    (select private.is_admin())
+    or (author_id = (select auth.uid()) and (select private.is_staff()) and not (select private.is_active_banned()))
+  )
+  with check (
+    (select private.is_admin())
+    or (author_id = (select auth.uid()) and (select private.is_staff()) and not (select private.is_active_banned()))
+  );
 
 drop policy if exists "contents_delete_owner_or_admin" on public.contents;
 create policy "contents_delete_owner_or_admin" on public.contents
   for delete to authenticated
-  using ((author_id = (select auth.uid()) and (select private.is_staff())) or (select private.is_admin()));
+  using (
+    (select private.is_admin())
+    or (author_id = (select auth.uid()) and (select private.is_staff()) and not (select private.is_active_banned()))
+  );
 
 -- 7.4 FORUM_TOPICS (silinme bekleyen içerik yalnızca admine görünür)
 drop policy if exists "forum_topics_select_visible" on public.forum_topics;
@@ -1850,7 +2455,10 @@ create policy "forum_topics_select_visible" on public.forum_topics
 drop policy if exists "forum_topics_insert_auth" on public.forum_topics;
 create policy "forum_topics_insert_auth" on public.forum_topics
   for insert to authenticated
-  with check (author_id = (select auth.uid()));
+  with check (
+    author_id = (select auth.uid())
+    and ((select private.is_admin()) or not (select private.is_active_banned()))
+  );
 
 drop policy if exists "forum_topics_update_owner_or_staff" on public.forum_topics;
 create policy "forum_topics_update_owner_or_staff" on public.forum_topics
@@ -1858,14 +2466,16 @@ create policy "forum_topics_update_owner_or_staff" on public.forum_topics
   using (
     (select private.is_admin())
     or (
-      deletion_requested_at is null
+      not (select private.is_active_banned())
+      and deletion_requested_at is null
       and ((author_id = (select auth.uid()) and not is_locked) or (select private.is_staff()))
     )
   )
   with check (
     (select private.is_admin())
     or (
-      deletion_requested_at is null
+      not (select private.is_active_banned())
+      and deletion_requested_at is null
       and (author_id = (select auth.uid()) or (select private.is_staff()))
     )
   );
@@ -1876,7 +2486,11 @@ create policy "forum_topics_delete_owner_or_admin" on public.forum_topics
   for delete to authenticated
   using (
     (select private.is_admin())
-    or (author_id = (select auth.uid()) and deletion_requested_at is null)
+    or (
+      not (select private.is_active_banned())
+      and author_id = (select auth.uid())
+      and deletion_requested_at is null
+    )
   );
 
 -- 7.5 FORUM_REPLIES
@@ -1897,6 +2511,7 @@ create policy "forum_replies_insert_auth" on public.forum_replies
   for insert to authenticated
   with check (
     author_id = (select auth.uid())
+    and ((select private.is_admin()) or not (select private.is_active_banned()))
     and exists (
       select 1 from public.forum_topics t
        where t.id = topic_id
@@ -1911,7 +2526,8 @@ create policy "forum_replies_update_owner_topicowner_staff" on public.forum_repl
   using (
     (select private.is_admin())
     or (
-      deletion_requested_at is null
+      not (select private.is_active_banned())
+      and deletion_requested_at is null
       and (
         (select private.is_staff())
         or (
@@ -1930,7 +2546,8 @@ create policy "forum_replies_update_owner_topicowner_staff" on public.forum_repl
   with check (
     (select private.is_admin())
     or (
-      deletion_requested_at is null
+      not (select private.is_active_banned())
+      and deletion_requested_at is null
       and (
         (select private.is_staff())
         or (
@@ -1954,7 +2571,8 @@ create policy "forum_replies_delete_owner_or_admin" on public.forum_replies
   using (
     (select private.is_admin())
     or (
-      author_id = (select auth.uid())
+      not (select private.is_active_banned())
+      and author_id = (select auth.uid())
       and deletion_requested_at is null
       and exists (
         select 1 from public.forum_topics t
@@ -1973,7 +2591,35 @@ drop policy if exists "forum_likes_select_own" on public.forum_likes;
 create policy "forum_likes_select_own" on public.forum_likes
   for select to authenticated
   using (user_id = (select auth.uid()));
--- INSERT / UPDATE / DELETE izinleri bilinçli olarak kapalıdır: sayaç tutarlılığı toggle_forum_like() ile sağlanır.
+
+drop policy if exists "forum_likes_insert_own" on public.forum_likes;
+create policy "forum_likes_insert_own" on public.forum_likes
+  for insert to authenticated
+  with check (
+    user_id = (select auth.uid())
+    and ((select private.is_admin()) or not (select private.is_active_banned()))
+  );
+
+drop policy if exists "forum_likes_update_own" on public.forum_likes;
+create policy "forum_likes_update_own" on public.forum_likes
+  for update to authenticated
+  using (
+    user_id = (select auth.uid())
+    and ((select private.is_admin()) or not (select private.is_active_banned()))
+  )
+  with check (
+    user_id = (select auth.uid())
+    and ((select private.is_admin()) or not (select private.is_active_banned()))
+  );
+
+drop policy if exists "forum_likes_delete_own" on public.forum_likes;
+create policy "forum_likes_delete_own" on public.forum_likes
+  for delete to authenticated
+  using (
+    user_id = (select auth.uid())
+    and ((select private.is_admin()) or not (select private.is_active_banned()))
+  );
+-- Doğrudan INSERT / UPDATE / DELETE GRANT izinleri bilinçli olarak kapalıdır: sayaç tutarlılığı toggle_forum_like() ile sağlanır.
 
 -- 7.6 QUIZZES
 drop policy if exists "quizzes_select_published_or_owner" on public.quizzes;
@@ -1984,18 +2630,33 @@ create policy "quizzes_select_published_or_owner" on public.quizzes
 drop policy if exists "quizzes_insert_staff" on public.quizzes;
 create policy "quizzes_insert_staff" on public.quizzes
   for insert to authenticated
-  with check ((select private.is_staff()) and author_id = (select auth.uid()));
+  with check (
+    author_id = (select auth.uid())
+    and (
+      (select private.is_admin())
+      or ((select private.is_staff()) and not (select private.is_active_banned()))
+    )
+  );
 
 drop policy if exists "quizzes_update_owner_or_admin" on public.quizzes;
 create policy "quizzes_update_owner_or_admin" on public.quizzes
   for update to authenticated
-  using ((author_id = (select auth.uid()) and (select private.is_staff())) or (select private.is_admin()))
-  with check ((author_id = (select auth.uid()) and (select private.is_staff())) or (select private.is_admin()));
+  using (
+    (select private.is_admin())
+    or (author_id = (select auth.uid()) and (select private.is_staff()) and not (select private.is_active_banned()))
+  )
+  with check (
+    (select private.is_admin())
+    or (author_id = (select auth.uid()) and (select private.is_staff()) and not (select private.is_active_banned()))
+  );
 
 drop policy if exists "quizzes_delete_owner_or_admin" on public.quizzes;
 create policy "quizzes_delete_owner_or_admin" on public.quizzes
   for delete to authenticated
-  using ((author_id = (select auth.uid()) and (select private.is_staff())) or (select private.is_admin()));
+  using (
+    (select private.is_admin())
+    or (author_id = (select auth.uid()) and (select private.is_staff()) and not (select private.is_active_banned()))
+  );
 
 -- 7.7 QUIZ_QUESTIONS (görünürlük testten devralınır; ayrı INSERT/UPDATE/DELETE)
 drop policy if exists "quiz_questions_select_if_quiz_visible" on public.quiz_questions;
@@ -2009,7 +2670,10 @@ create policy "quiz_questions_insert_owner_or_admin" on public.quiz_questions
   for insert to authenticated
   with check (
     (select private.is_admin())
-    or exists (select 1 from public.quizzes q where q.id = quiz_id and q.author_id = (select auth.uid()) and (select private.is_staff()))
+    or (
+      not (select private.is_active_banned())
+      and exists (select 1 from public.quizzes q where q.id = quiz_id and q.author_id = (select auth.uid()) and (select private.is_staff()))
+    )
   );
 
 drop policy if exists "quiz_questions_update_owner_or_admin" on public.quiz_questions;
@@ -2017,11 +2681,17 @@ create policy "quiz_questions_update_owner_or_admin" on public.quiz_questions
   for update to authenticated
   using (
     (select private.is_admin())
-    or exists (select 1 from public.quizzes q where q.id = quiz_id and q.author_id = (select auth.uid()) and (select private.is_staff()))
+    or (
+      not (select private.is_active_banned())
+      and exists (select 1 from public.quizzes q where q.id = quiz_id and q.author_id = (select auth.uid()) and (select private.is_staff()))
+    )
   )
   with check (
     (select private.is_admin())
-    or exists (select 1 from public.quizzes q where q.id = quiz_id and q.author_id = (select auth.uid()) and (select private.is_staff()))
+    or (
+      not (select private.is_active_banned())
+      and exists (select 1 from public.quizzes q where q.id = quiz_id and q.author_id = (select auth.uid()) and (select private.is_staff()))
+    )
   );
 
 drop policy if exists "quiz_questions_delete_owner_or_admin" on public.quiz_questions;
@@ -2029,13 +2699,21 @@ create policy "quiz_questions_delete_owner_or_admin" on public.quiz_questions
   for delete to authenticated
   using (
     (select private.is_admin())
-    or exists (select 1 from public.quizzes q where q.id = quiz_id and q.author_id = (select auth.uid()) and (select private.is_staff()))
+    or (
+      not (select private.is_active_banned())
+      and exists (select 1 from public.quizzes q where q.id = quiz_id and q.author_id = (select auth.uid()) and (select private.is_staff()))
+    )
   );
 
 -- 7.8 QUIZ_ANSWER_KEYS (yalnızca test sahibi öğretmen ve admin)
 drop policy if exists "quiz_answer_keys_owner_or_admin" on public.quiz_answer_keys;
-create policy "quiz_answer_keys_owner_or_admin" on public.quiz_answer_keys
-  for all to authenticated
+drop policy if exists "quiz_answer_keys_select_owner_or_admin" on public.quiz_answer_keys;
+drop policy if exists "quiz_answer_keys_insert_owner_or_admin" on public.quiz_answer_keys;
+drop policy if exists "quiz_answer_keys_update_owner_or_admin" on public.quiz_answer_keys;
+drop policy if exists "quiz_answer_keys_delete_owner_or_admin" on public.quiz_answer_keys;
+
+create policy "quiz_answer_keys_select_owner_or_admin" on public.quiz_answer_keys
+  for select to authenticated
   using (
     (select private.is_admin())
     or exists (
@@ -2043,13 +2721,58 @@ create policy "quiz_answer_keys_owner_or_admin" on public.quiz_answer_keys
         join public.quizzes q on q.id = qq.quiz_id
        where qq.id = question_id and q.author_id = (select auth.uid()) and (select private.is_staff())
     )
+  );
+
+create policy "quiz_answer_keys_insert_owner_or_admin" on public.quiz_answer_keys
+  for insert to authenticated
+  with check (
+    (select private.is_admin())
+    or (
+      not (select private.is_active_banned())
+      and exists (
+        select 1 from public.quiz_questions qq
+          join public.quizzes q on q.id = qq.quiz_id
+         where qq.id = question_id and q.author_id = (select auth.uid()) and (select private.is_staff())
+      )
+    )
+  );
+
+create policy "quiz_answer_keys_update_owner_or_admin" on public.quiz_answer_keys
+  for update to authenticated
+  using (
+    (select private.is_admin())
+    or (
+      not (select private.is_active_banned())
+      and exists (
+        select 1 from public.quiz_questions qq
+          join public.quizzes q on q.id = qq.quiz_id
+         where qq.id = question_id and q.author_id = (select auth.uid()) and (select private.is_staff())
+      )
+    )
   )
   with check (
     (select private.is_admin())
-    or exists (
-      select 1 from public.quiz_questions qq
-        join public.quizzes q on q.id = qq.quiz_id
-       where qq.id = question_id and q.author_id = (select auth.uid()) and (select private.is_staff())
+    or (
+      not (select private.is_active_banned())
+      and exists (
+        select 1 from public.quiz_questions qq
+          join public.quizzes q on q.id = qq.quiz_id
+         where qq.id = question_id and q.author_id = (select auth.uid()) and (select private.is_staff())
+      )
+    )
+  );
+
+create policy "quiz_answer_keys_delete_owner_or_admin" on public.quiz_answer_keys
+  for delete to authenticated
+  using (
+    (select private.is_admin())
+    or (
+      not (select private.is_active_banned())
+      and exists (
+        select 1 from public.quiz_questions qq
+          join public.quizzes q on q.id = qq.quiz_id
+         where qq.id = question_id and q.author_id = (select auth.uid()) and (select private.is_staff())
+      )
     )
   );
 revoke all on public.quiz_answer_keys from anon;
@@ -2067,7 +2790,10 @@ create policy "quiz_results_select_own_or_quiz_owner" on public.quiz_results
 drop policy if exists "quiz_results_delete_own_or_admin" on public.quiz_results;
 create policy "quiz_results_delete_own_or_admin" on public.quiz_results
   for delete to authenticated
-  using (user_id = (select auth.uid()) or (select private.is_admin()));
+  using (
+    (select private.is_admin())
+    or (user_id = (select auth.uid()) and not (select private.is_active_banned()))
+  );
 revoke insert, update on public.quiz_results from anon, authenticated;
 -- INSERT / UPDATE politikası bilinçli olarak YOK: sonuç manipülasyonu engellenir.
 
@@ -2080,18 +2806,33 @@ create policy "books_select_published" on public.books
 drop policy if exists "books_insert_staff" on public.books;
 create policy "books_insert_staff" on public.books
   for insert to authenticated
-  with check ((select private.is_staff()) and added_by = (select auth.uid()));
+  with check (
+    added_by = (select auth.uid())
+    and (
+      (select private.is_admin())
+      or ((select private.is_staff()) and not (select private.is_active_banned()))
+    )
+  );
 
 drop policy if exists "books_update_owner_or_admin" on public.books;
 create policy "books_update_owner_or_admin" on public.books
   for update to authenticated
-  using ((added_by = (select auth.uid()) and (select private.is_staff())) or (select private.is_admin()))
-  with check ((added_by = (select auth.uid()) and (select private.is_staff())) or (select private.is_admin()));
+  using (
+    (select private.is_admin())
+    or (added_by = (select auth.uid()) and (select private.is_staff()) and not (select private.is_active_banned()))
+  )
+  with check (
+    (select private.is_admin())
+    or (added_by = (select auth.uid()) and (select private.is_staff()) and not (select private.is_active_banned()))
+  );
 
 drop policy if exists "books_delete_owner_or_admin" on public.books;
 create policy "books_delete_owner_or_admin" on public.books
   for delete to authenticated
-  using ((added_by = (select auth.uid()) and (select private.is_staff())) or (select private.is_admin()));
+  using (
+    (select private.is_admin())
+    or (added_by = (select auth.uid()) and (select private.is_staff()) and not (select private.is_active_banned()))
+  );
 
 -- 7.11 FAVORITES (yalnızca sahibi — Data API erişimi için açık GRANT + RLS)
 revoke all on table public.favorites from public, anon, authenticated;
@@ -2105,12 +2846,18 @@ create policy "favorites_select_own" on public.favorites
 drop policy if exists "favorites_insert_own" on public.favorites;
 create policy "favorites_insert_own" on public.favorites
   for insert to authenticated
-  with check (user_id = (select auth.uid()));
+  with check (
+    user_id = (select auth.uid())
+    and ((select private.is_admin()) or not (select private.is_active_banned()))
+  );
 
 drop policy if exists "favorites_delete_own" on public.favorites;
 create policy "favorites_delete_own" on public.favorites
   for delete to authenticated
-  using (user_id = (select auth.uid()));
+  using (
+    user_id = (select auth.uid())
+    and ((select private.is_admin()) or not (select private.is_active_banned()))
+  );
 
 -- 7.12 CONTACT_MESSAGES (herkes gönderebilir, yalnızca admin okur)
 --      Not: anon kullanıcı insert sonrası .select() ile satırı geri OKUYAMAZ;
@@ -2121,6 +2868,7 @@ create policy "contact_messages_insert_anyone" on public.contact_messages
   with check (
     status = 'new'
     and (user_id is null or user_id = (select auth.uid()))
+    and ((select private.is_admin()) or not (select private.is_active_banned()))
   );
 
 drop policy if exists "contact_messages_select_admin" on public.contact_messages;
@@ -2141,27 +2889,59 @@ create policy "contact_messages_delete_admin" on public.contact_messages
   for delete to authenticated
   using ((select private.is_admin()));
 
--- 7.13 REPORTS
-drop policy if exists "reports_insert_auth" on public.reports;
-create policy "reports_insert_auth" on public.reports
-  for insert to authenticated
-  with check (reporter_id = (select auth.uid()) and status = 'open' and resolved_by is null);
+-- 7.13 REPORTS (banlı olmayan üyeler ekleyebilir; yalnızca admin okuyup güncelleyip silebilir)
+--      Not: normal üye insert sonrası .select() ile satırı geri OKUYAMAZ;
+--      istemcide insert çağrısını .select() olmadan yapın.
+revoke all on table public.reports from public, anon, authenticated;
+grant select, insert, update, delete on table public.reports to authenticated;
 
 drop policy if exists "reports_select_own_or_staff" on public.reports;
-create policy "reports_select_own_or_staff" on public.reports
-  for select to authenticated
-  using (reporter_id = (select auth.uid()) or (select private.is_staff()));
-
 drop policy if exists "reports_update_staff" on public.reports;
-create policy "reports_update_staff" on public.reports
-  for update to authenticated
-  using ((select private.is_staff()))
-  with check ((select private.is_staff()));
-
+drop policy if exists "reports_insert_auth" on public.reports;
+drop policy if exists "reports_select_admin" on public.reports;
+drop policy if exists "reports_update_admin" on public.reports;
 drop policy if exists "reports_delete_admin" on public.reports;
+
+create policy "reports_insert_auth" on public.reports
+  for insert to authenticated
+  with check (
+    reporter_id = (select auth.uid())
+    and status = 'open'
+    and ((select private.is_admin()) or not (select private.is_active_banned()))
+  );
+
+create policy "reports_select_admin" on public.reports
+  for select to authenticated
+  using ((select private.is_admin()));
+
+create policy "reports_update_admin" on public.reports
+  for update to authenticated
+  using ((select private.is_admin()))
+  with check ((select private.is_admin()));
+
 create policy "reports_delete_admin" on public.reports
   for delete to authenticated
   using ((select private.is_admin()));
+
+-- 7.14 NOTIFICATIONS (yalnızca kendi bildirimlerini okur / is_read günceller / siler)
+revoke all on table public.notifications from public, anon, authenticated;
+grant select, update, delete on table public.notifications to authenticated;
+
+drop policy if exists "notifications_select_own" on public.notifications;
+create policy "notifications_select_own" on public.notifications
+  for select to authenticated
+  using (user_id = (select auth.uid()));
+
+drop policy if exists "notifications_update_own" on public.notifications;
+create policy "notifications_update_own" on public.notifications
+  for update to authenticated
+  using (user_id = (select auth.uid()))
+  with check (user_id = (select auth.uid()));
+
+drop policy if exists "notifications_delete_own" on public.notifications;
+create policy "notifications_delete_own" on public.notifications
+  for delete to authenticated
+  using (user_id = (select auth.uid()));
 
 
 -- ---------------------------------------------------------------------

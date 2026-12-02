@@ -12,7 +12,34 @@ const dateTimeFmt = new Intl.DateTimeFormat('tr-TR', {
   hour: '2-digit',
   minute: '2-digit',
 })
+const istanbulDateFmt = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Europe/Istanbul',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+})
 const rtf = new Intl.RelativeTimeFormat('tr-TR', { numeric: 'auto' })
+
+/** Europe/Istanbul saat diliminde YYYY-MM-DD biçiminde gün döner */
+export function getIstanbulDateKey(date: Date = new Date()): string {
+  return istanbulDateFmt.format(date)
+}
+
+/** Son seri gününe göre bugün veya dün aktifse mevcut seriyi, aksi halde 0 döner */
+export function getEffectiveStreak(
+  target: { current_streak?: number | null; last_streak_date?: string | null } | null | undefined,
+  now: Date = new Date(),
+): number {
+  const raw =
+    typeof target?.current_streak === 'number' && Number.isFinite(target.current_streak)
+      ? Math.max(0, Math.floor(target.current_streak))
+      : 0
+  if (raw <= 0) return 0
+  const last = target?.last_streak_date?.slice(0, 10)
+  if (!last) return raw
+  const yesterday = getIstanbulDateKey(new Date(now.getTime() - 86_400_000))
+  return last >= yesterday ? raw : 0
+}
 
 export function formatDate(value: string | null | undefined) {
   if (!value) return ''

@@ -6,11 +6,13 @@
  * içindeki tablolarla birebir uyumludur.
  */
 import type {
+  AppNotification,
   AuthorSummary,
   Book,
   Category,
   ContactMessage,
   Content,
+  ContentReport,
   Favorite,
   ForumReply,
   ForumTopic,
@@ -19,9 +21,11 @@ import type {
   QuizResult,
   Role,
 } from '../types'
+import { getIstanbulDateKey } from '../lib/utils'
 
 const DAY = 86_400_000
 const ago = (days: number, hours = 0) => new Date(Date.now() - days * DAY - hours * 3_600_000).toISOString()
+const todayKey = getIstanbulDateKey()
 
 // ---------------------------------------------------------------
 // Profiller
@@ -37,6 +41,11 @@ export const demoProfiles: Record<'student' | 'admin', Profile> = {
     grade: '8. Sınıf / LGS',
     role: 'student',
     study_seconds: 5040,
+    current_streak: 3,
+    longest_streak: 6,
+    last_streak_date: todayKey,
+    daily_study_seconds: 420,
+    daily_study_date: todayKey,
     created_at: ago(120),
     email: 'demo.ogrenci@biders.org',
   },
@@ -51,6 +60,11 @@ export const demoProfiles: Record<'student' | 'admin', Profile> = {
     role: 'admin',
     requested_teacher: false,
     study_seconds: 12600,
+    current_streak: 7,
+    longest_streak: 14,
+    last_streak_date: todayKey,
+    daily_study_seconds: 900,
+    daily_study_date: todayKey,
     created_at: ago(400),
     email: 'demo.ogretmen@biders.org',
   },
@@ -852,6 +866,58 @@ export const mockContactMessages: ContactMessage[] = [
   { id: 'cm-1', user_id: null, name: 'Selin Aydın', email: 'selin@example.com', subject: 'İçerik önerisi', message: 'Merhaba, Sosyal Bilgiler bölümüne harita okuma ve kültürümüzle ilgili yeni bir konu anlatımı eklenebilir mi?', status: 'new', created_at: ago(0, 5) },
   { id: 'cm-2', user_id: demoProfiles.student.id, name: 'Elif Yılmaz', email: 'demo.ogrenci@biders.org', subject: 'Hata bildirimi', message: 'Üslü ifadeler testindeki 4. sorunun açıklama metnini kontrol edebilir misiniz?', status: 'read', created_at: ago(2) },
   { id: 'cm-3', user_id: null, name: 'Okan Yurt', email: 'okan@example.com', subject: 'Öğretmen olarak katkı', message: 'Fen Bilimleri öğretmeniyim, ortaokul içerikleri üretmek istiyorum. Nasıl başvurabilirim?', status: 'new', created_at: ago(3) },
+]
+
+export const mockNotifications: AppNotification[] = [
+  {
+    id: 'ntf-1',
+    user_id: demoProfiles.student.id,
+    actor_id: demoProfiles.admin.id,
+    type: 'forum_reply',
+    title: 'Murat Demir konuna yanıt yazdı',
+    body: 'Üslü ifadelerde negatif üs ile parantez farkını adım adım açıkladım.',
+    link: '/forum/ft-1',
+    is_read: false,
+    created_at: ago(0, 2),
+    actor: author(1),
+  },
+  {
+    id: 'ntf-2',
+    user_id: demoProfiles.student.id,
+    actor_id: mockProfiles[2]!.id,
+    type: 'comment_like',
+    title: 'Ayşe Kaya yorumunu beğendi',
+    body: 'DNA eşlenmesi sorusundaki çözüm adımların çok net.',
+    link: '/forum/ft-2',
+    is_read: true,
+    created_at: ago(1, 3),
+    actor: author(2),
+  },
+  {
+    id: 'ntf-3',
+    user_id: demoProfiles.admin.id,
+    actor_id: demoProfiles.student.id,
+    type: 'forum_reply',
+    title: 'Elif Yılmaz konuna yanıt yazdı',
+    body: 'Hocam teşekkür ederim, ikinci adımı şimdi çok iyi anladım!',
+    link: '/forum/ft-1',
+    is_read: false,
+    created_at: ago(0, 1),
+    actor: author(0),
+  },
+]
+
+export const mockReports: ContentReport[] = [
+  {
+    id: 'rep-1',
+    reporter_id: demoProfiles.student.id,
+    target_type: 'forum_comment',
+    target_id: 'fr-2',
+    target_user_id: mockProfiles[3]!.id,
+    reason: 'Konu dışı içerik — Soruyla ilgisiz ve yanıltıcı bir cevap paylaşılmış.',
+    status: 'open',
+    created_at: ago(0, 4),
+  },
 ]
 
 /** Demo hesap rol eşleşmesi */

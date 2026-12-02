@@ -7,7 +7,15 @@
  * kullanılır (Demo Modu).
  */
 import { supabase } from '../lib/supabase'
-import { detectPaymentProvider, isBanActive, matches, sanitizeCardGradient, slugify } from '../lib/utils'
+import {
+  detectPaymentProvider,
+  getEffectiveStreak,
+  getIstanbulDateKey,
+  isBanActive,
+  matches,
+  sanitizeCardGradient,
+  slugify,
+} from '../lib/utils'
 import { compressAvatarImageFile, compressImageToWebPFile } from '../components/admin/fileHelpers'
 import {
   mockBooks,
@@ -17,15 +25,18 @@ import {
   mockFavorites,
   mockForumReplies,
   mockForumTopics,
+  mockNotifications,
   mockProfiles,
   mockQuizResults,
   mockQuizzes,
+  mockReports,
 } from '../data/mockData'
 import { mockActivities, mockModuleResources, mockQuizQuestions } from '../data/mockResources'
 import type {
   ActivityKind,
   ActivityProvider,
   AdminStats,
+  AppNotification,
   AuthorSummary,
   Book,
   BookSamplePage,
@@ -33,7 +44,9 @@ import type {
   ContactInput,
   ContactMessage,
   Content,
+  ContentReport,
   ContentType,
+  CreateReportInput,
   Difficulty,
   DocumentFormat,
   FavoriteItemType,
@@ -43,6 +56,7 @@ import type {
   ForumTopic,
   InteractiveActivity,
   ModuleResource,
+  NotificationType,
   PendingForumItem,
   Profile,
   PublicProfile,
@@ -52,10 +66,13 @@ import type {
   QuizResult,
   QuizSubmissionDetail,
   QuizSubmissionResult,
+  ReportStatus,
+  ReportTargetType,
   ResourceModuleKey,
   ResourcePreviewSection,
   Role,
   SearchResults,
+  StudyProgressUpdate,
 } from '../types'
 
 /** Demo modunda yükleme durumlarını (skeleton) görebilmek için kısa gecikme */
@@ -139,8 +156,11 @@ function fail(error: { message: string; code?: string; details?: string; hint?: 
     if (msgLower.includes('giriş yapmalısınız')) {
       throw new Error('Bu işlem için hesabınıza giriş yapmalısınız.')
     }
+    if (msgLower.includes('kısıtlan')) {
+      throw new Error('Hesabınız kısıtlandığı için bu işlemi gerçekleştiremezsiniz.')
+    }
     throw new Error(
-      'Bu işlem için yetkiniz yok. Öğretmen veya yönetici rolüne sahip bir hesapla giriş yaptığınızdan emin olun.',
+      'Bu işlem için yetkiniz yok veya hesabınız kısıtlanmış olabilir.',
     )
   }
   if (error.code === 'P0001') {
@@ -568,6 +588,103 @@ function getDemoPending(type: ForumItemType): DemoPendingMap {
 
 function setDemoPending(type: ForumItemType, map: DemoPendingMap): void {
   demoStore.set(type === 'topic' ? 'forum_topics_pending' : 'forum_replies_pending', map)
+}
+
+function assertDemoNotBanned(userId: string | null | undefined): void {
+  if (!userId) return
+  const base = mockProfiles.find((p) => p.id === userId)
+  const roles = demoStore.get<Record<string, Role>>('roles', {})
+  const effectiveRole = roles[userId] ?? base?.role ?? 'student'
+  if (effectiveRole === 'admin') return
+  const bans = demoStore.get<
+    Record<string, { is_banned: boolean; banned_until: string | null; ban_reason: string | null }>
+  >('user_bans', {})
+  const ban = bans[userId] ?? base
+  if (ban && isBanActive(ban)) {
+    throw new Error('Hesabınız kısıtlandığı için bu işlemi gerçekleştiremezsiniz.')
+  }
+}
+
+type DemoStreakRecord = {
+  current_streak: number
+  longest_streak: number
+  last_streak_date: string | null
+  daily_study_seconds: number
+  daily_study_date: string | null
+}
+
+export function getDemoStreakState(
+  userId: string,
+  base?: Partial<Pick<Profile, 'current_streak' | 'longest_streak' | 'last_streak_date' | 'daily_study_seconds' | 'daily_study_date'>>,
+): DemoStreakRecord {
+  const map = demoStore.get<Record<string, DemoStreakRecord>>('streaks', {})
+  const saved = map[userId]
+  const rawCur = saved?.current_streak ?? base?.current_streak ?? 0
+  const lastDate = saved?.last_streak_date ?? base?.last_streak_date ?? null
+  const effectiveCur = getEffectiveStreak({ current_streak: rawCur, last_streak_date: lastDate })
+  const longest = Math.max(saved?.longest_streak ?? base?.longest_streak ?? 0, effectiveCur)
+  const today = getIstanbulDateKey()
+  const dailyDate = saved?.daily_study_date ?? base?.daily_study_date ?? null
+  const dailySec = dailyDate === today ? Math.max(0, saved?.daily_study_seconds ?? base?.daily_study_seconds ?? 0) : 0
+  return {
+    current_streak: effectiveCur,
+    longest_streak: longest,
+    last_streak_date: lastDate,
+    daily_study_seconds: dailySec,
+    daily_study_date: dailyDate,
+  }
+}
+
+function recordDemoStreakActivity(userId: string): DemoStreakRecord {
+  const base = mockProfiles.find((p) => p.id === userId)
+  const current = getDemoStreakState(userId, base)
+  const today = getIstanbulDateKey()
+  const yesterday = getIstanbulDateKey(new Date(Date.now() - 86_400_000))
+
+  let nextCur = current.current_streak
+  if (current.last_streak_date === today) {
+    nextCur = Math.max(current.current_streak, 1)
+  } else if (current.last_streak_date === yesterday) {
+    nextCur = Math.max(current.current_streak, 0) + 1
+  } else {
+    nextCur = 1
+  }
+  const nextLong = Math.max(current.longest_streak, nextCur)
+  const updated: DemoStreakRecord = {
+    ...current,
+    current_streak: nextCur,
+    longest_streak: nextLong,
+    last_streak_date: today,
+  }
+  const map = demoStore.get<Record<string, DemoStreakRecord>>('streaks', {})
+  map[userId] = updated
+  demoStore.set('streaks', map)
+  return updated
+}
+
+function pushDemoNotification(entry: Omit<AppNotification, 'id' | 'is_read' | 'created_at'>): void {
+  if (!entry.user_id || entry.user_id === entry.actor_id) return
+  const added = demoStore.get<AppNotification[]>('notifications_added', [])
+  if (
+    entry.type === 'comment_like' &&
+    added.some(
+      (n) =>
+        n.user_id === entry.user_id &&
+        n.actor_id === entry.actor_id &&
+        n.type === 'comment_like' &&
+        n.link === entry.link &&
+        Date.now() - new Date(n.created_at).getTime() < 3_600_000,
+    )
+  ) {
+    return
+  }
+  const created: AppNotification = {
+    ...entry,
+    id: `ntf-custom-${crypto.randomUUID()}`,
+    is_read: false,
+    created_at: new Date().toISOString(),
+  }
+  demoStore.set('notifications_added', [created, ...added].slice(0, 100))
 }
 
 /** Silinme onayı bekleyen (gizlenmiş) forum içeriği mi? */
@@ -1504,6 +1621,7 @@ export async function createForumTopic(input: CreateForumTopicInput, author: Aut
 
   if (!supabase) {
     await demoDelay(250)
+    assertDemoNotBanned(author.id)
     const now = new Date().toISOString()
     const category = input.category_id ? mockCategories.find((c) => c.id === input.category_id) ?? null : null
     const topic: ForumTopic = {
@@ -1551,6 +1669,7 @@ export async function createForumReply(topicId: string, body: string, author: Au
 
   if (!supabase) {
     await demoDelay(220)
+    assertDemoNotBanned(author.id)
     const now = new Date().toISOString()
     const reply: ForumReply = {
       id: `fr-${crypto.randomUUID()}`,
@@ -1567,6 +1686,19 @@ export async function createForumReply(topicId: string, body: string, author: Au
     const patches = demoStore.get<Record<string, TopicPatch>>('forum_topics_patches', {})
     patches[topicId] = { ...patches[topicId], last_activity_at: now }
     demoStore.set('forum_topics_patches', patches)
+
+    const targetTopic = getMergedDemoTopics().find((t) => t.id === topicId)
+    if (targetTopic && targetTopic.author_id !== author.id) {
+      pushDemoNotification({
+        user_id: targetTopic.author_id,
+        actor_id: author.id,
+        type: 'forum_reply',
+        title: `${author.full_name?.trim() || 'Bir üye'} konuna yanıt yazdı`,
+        body: `${targetTopic.title} — ${clean}`.slice(0, 240),
+        link: `/forum/${topicId}#yorum-${reply.id}`,
+        actor: author,
+      })
+    }
     return reply
   }
 
@@ -1954,6 +2086,7 @@ export async function toggleForumLike(
 ): Promise<{ liked: boolean; count: number }> {
   if (!supabase) {
     await demoDelay(100)
+    assertDemoNotBanned(userId)
     const key = `${targetType}:${targetId}`
     const map = getLikesMap()
     const current = map[key] ?? []
@@ -1961,6 +2094,41 @@ export async function toggleForumLike(
     const next = exists ? current.filter((u) => u !== userId) : [...current, userId]
     map[key] = next
     demoStore.set('forum_likes', map)
+
+    if (!exists) {
+      const actorProf = mockProfiles.find((p) => p.id === userId)
+      const actorSummary: AuthorSummary | null = actorProf
+        ? { id: actorProf.id, full_name: actorProf.full_name, avatar_url: actorProf.avatar_url, role: actorProf.role }
+        : null
+      const actorName = actorProf?.full_name?.trim() || 'Bir üye'
+      if (targetType === 'reply') {
+        const targetReply = getMergedDemoReplies().find((r) => r.id === targetId)
+        if (targetReply && targetReply.author_id !== userId) {
+          pushDemoNotification({
+            user_id: targetReply.author_id,
+            actor_id: userId,
+            type: 'comment_like',
+            title: `${actorName} yorumunu beğendi`,
+            body: targetReply.body.slice(0, 240),
+            link: `/forum/${targetReply.topic_id}#yorum-${targetReply.id}`,
+            actor: actorSummary,
+          })
+        }
+      } else {
+        const targetTopic = getMergedDemoTopics().find((t) => t.id === targetId)
+        if (targetTopic && targetTopic.author_id !== userId) {
+          pushDemoNotification({
+            user_id: targetTopic.author_id,
+            actor_id: userId,
+            type: 'comment_like',
+            title: `${actorName} gönderini beğendi`,
+            body: targetTopic.title.slice(0, 240),
+            link: `/forum/${targetTopic.id}`,
+            actor: actorSummary,
+          })
+        }
+      }
+    }
     return { liked: !exists, count: demoBaseCount + next.length }
   }
 
@@ -2230,6 +2398,7 @@ export async function submitQuiz(
 
     const resultId = `qr-${crypto.randomUUID()}`
     let saved = false
+    let demoStreak: DemoStreakRecord | undefined
     if (userId) {
       const record: QuizResult = {
         id: resultId,
@@ -2243,6 +2412,7 @@ export async function submitQuiz(
       }
       const existing = demoStore.get<QuizResult[]>('quiz_results', [])
       demoStore.set('quiz_results', [record, ...existing])
+      demoStreak = recordDemoStreakActivity(userId)
       saved = true
     }
 
@@ -2253,6 +2423,13 @@ export async function submitQuiz(
       duration_seconds: durationSeconds,
       details,
       saved,
+      ...(demoStreak
+        ? {
+            current_streak: demoStreak.current_streak,
+            longest_streak: demoStreak.longest_streak,
+            last_streak_date: demoStreak.last_streak_date,
+          }
+        : {}),
     }
   }
 
@@ -2272,6 +2449,9 @@ export async function submitQuiz(
     score: number
     total: number
     details: QuizSubmissionDetail[]
+    current_streak?: number
+    longest_streak?: number
+    last_streak_date?: string | null
   }
   return {
     result_id: payload.result_id,
@@ -2280,6 +2460,13 @@ export async function submitQuiz(
     duration_seconds: durationSeconds,
     details: payload.details ?? [],
     saved: true,
+    ...(typeof payload.current_streak === 'number'
+      ? { current_streak: Math.max(0, Math.floor(payload.current_streak)) }
+      : {}),
+    ...(typeof payload.longest_streak === 'number'
+      ? { longest_streak: Math.max(0, Math.floor(payload.longest_streak)) }
+      : {}),
+    ...(payload.last_streak_date !== undefined ? { last_streak_date: payload.last_streak_date } : {}),
   }
 }
 
@@ -2681,6 +2868,7 @@ export async function getPublicProfile(
 
     const quizCount = allResults.length
     const studySeconds = getDemoStudySeconds(cleanId, merged.study_seconds ?? 0)
+    const streakState = getDemoStreakState(cleanId, merged)
     const avgScore =
       quizCount > 0
         ? Math.round(
@@ -2709,6 +2897,8 @@ export async function getPublicProfile(
       avatar_url: merged.avatar_url,
       role: merged.role,
       study_seconds: studySeconds,
+      current_streak: streakState.current_streak,
+      longest_streak: streakState.longest_streak,
       created_at: merged.created_at,
       quiz_count: quizCount,
       avg_score: avgScore,
@@ -2754,6 +2944,8 @@ export async function getPublicProfile(
 
   const role: Role =
     row.role === 'admin' || row.role === 'teacher' || row.role === 'student' ? row.role : 'student'
+  const currentStreak = Math.max(0, Math.floor(Number(row.current_streak ?? 0)))
+  const longestStreak = Math.max(currentStreak, Math.floor(Number(row.longest_streak ?? 0)))
 
   return {
     id: String(row.id ?? cleanId),
@@ -2761,6 +2953,8 @@ export async function getPublicProfile(
     avatar_url: typeof row.avatar_url === 'string' ? row.avatar_url : null,
     role,
     study_seconds: Math.max(0, Math.floor(Number(row.study_seconds ?? 0))),
+    current_streak: currentStreak,
+    longest_streak: longestStreak,
     created_at: String(row.created_at ?? ''),
     quiz_count: Math.max(0, Math.floor(Number(row.quiz_count ?? 0))),
     avg_score: Math.max(0, Math.round(Number(row.avg_score ?? 0))),
@@ -2778,25 +2972,73 @@ export function getDemoStudySeconds(userId: string, baseSeconds = 0): number {
 }
 
 /**
- * Giriş yapmış kullanıcının aktif çalışma süresini (sn) sessizce artırır.
- * Sunucu tarafında p_seconds 1..120 aralığında sınırlandırılır ve yalnızca auth.uid() güncellenir.
+ * Giriş yapmış kullanıcının aktif çalışma süresini (sn) ve günlük serisini sessizce artırır.
+ * Gün içinde toplam çalışma süresi >= 300 sn (5 dk) olduğunda seri otomatik güncellenir.
  */
-export async function incrementStudySeconds(seconds = 60, userId?: string | null): Promise<number | null> {
+export async function incrementStudySeconds(
+  seconds = 60,
+  userId?: string | null,
+): Promise<StudyProgressUpdate | null> {
   const clamped = Math.min(120, Math.max(1, Math.round(seconds)))
   if (!supabase) {
     if (!userId) return null
     const map = demoStore.get<Record<string, number>>('study_seconds', {})
-    const base = mockProfiles.find((p) => p.id === userId)?.study_seconds ?? 0
-    const next = (typeof map[userId] === 'number' ? map[userId]! : base) + clamped
-    map[userId] = next
+    const baseProfile = mockProfiles.find((p) => p.id === userId)
+    const base = baseProfile?.study_seconds ?? 0
+    const nextTotal = (typeof map[userId] === 'number' ? map[userId]! : base) + clamped
+    map[userId] = nextTotal
     demoStore.set('study_seconds', map)
-    return next
+
+    const today = getIstanbulDateKey()
+    const currentStreakState = getDemoStreakState(userId, baseProfile)
+    const nextDaily = (currentStreakState.daily_study_date === today ? currentStreakState.daily_study_seconds : 0) + clamped
+    const streakMap = demoStore.get<Record<string, DemoStreakRecord>>('streaks', {})
+    streakMap[userId] = {
+      ...currentStreakState,
+      daily_study_seconds: nextDaily,
+      daily_study_date: today,
+    }
+    demoStore.set('streaks', streakMap)
+
+    const finalStreak = nextDaily >= 300 ? recordDemoStreakActivity(userId) : streakMap[userId]!
+    return {
+      study_seconds: nextTotal,
+      daily_study_seconds: nextDaily,
+      daily_study_date: today,
+      current_streak: finalStreak.current_streak,
+      longest_streak: finalStreak.longest_streak,
+      last_streak_date: finalStreak.last_streak_date,
+    }
   }
 
   try {
     const { data, error } = await supabase.rpc('increment_study_seconds', { p_seconds: clamped })
-    if (error) return null
-    return typeof data === 'number' && Number.isFinite(data) ? data : null
+    if (error || data === null || data === undefined) return null
+    if (typeof data === 'number' && Number.isFinite(data)) {
+      return { study_seconds: Math.max(0, Math.floor(data)) }
+    }
+    if (typeof data === 'object') {
+      const row = data as Record<string, unknown>
+      return {
+        study_seconds: Math.max(0, Math.floor(Number(row.study_seconds ?? 0))),
+        ...(typeof row.daily_study_seconds === 'number'
+          ? { daily_study_seconds: Math.max(0, Math.floor(row.daily_study_seconds)) }
+          : {}),
+        ...(typeof row.daily_study_date === 'string' || row.daily_study_date === null
+          ? { daily_study_date: row.daily_study_date as string | null }
+          : {}),
+        ...(typeof row.current_streak === 'number'
+          ? { current_streak: Math.max(0, Math.floor(row.current_streak)) }
+          : {}),
+        ...(typeof row.longest_streak === 'number'
+          ? { longest_streak: Math.max(0, Math.floor(row.longest_streak)) }
+          : {}),
+        ...(typeof row.last_streak_date === 'string' || row.last_streak_date === null
+          ? { last_streak_date: row.last_streak_date as string | null }
+          : {}),
+      }
+    }
+    return null
   } catch {
     return null
   }
@@ -2997,6 +3239,7 @@ export async function getAdminStats(): Promise<AdminStats> {
       (m) => !hiddenMsgs.has(m.id),
     )
     const deletedUsers = new Set(demoStore.get<string[]>('users_deleted', []))
+    const openReports = getMergedDemoReports().filter((r) => r.status === 'open').length
     return {
       users: mockProfiles.filter((p) => !deletedUsers.has(p.id)).length,
       contents: getMergedDemoContents().length + getMergedDemoResources().length,
@@ -3005,6 +3248,7 @@ export async function getAdminStats(): Promise<AdminStats> {
       activities: getMergedDemoActivities().length,
       books: getMergedDemoBooks().length,
       newMessages: msgs.filter((m) => m.status === 'new').length,
+      openReports,
     }
   }
   const count = async (table: string, filter?: [string, string]) => {
@@ -3027,7 +3271,7 @@ export async function getAdminStats(): Promise<AdminStats> {
       .contains('tags', [ACTIVITY_MODULE_TAG])
     return c ?? 0
   }
-  const [users, contents, topics, quizzes, activities, books, newMessages] = await Promise.all([
+  const [users, contents, topics, quizzes, activities, books, newMessages, openReports] = await Promise.all([
     count('profiles'),
     countNonActivityContents(),
     count('forum_topics'),
@@ -3035,8 +3279,9 @@ export async function getAdminStats(): Promise<AdminStats> {
     countActivities(),
     count('books'),
     count('contact_messages', ['status', 'new']),
+    count('reports', ['status', 'open']).catch(() => 0),
   ])
-  return { users, contents, topics, quizzes, activities, books, newMessages }
+  return { users, contents, topics, quizzes, activities, books, newMessages, openReports }
 }
 
 export async function getContactMessages(): Promise<ContactMessage[]> {
@@ -3134,10 +3379,15 @@ export async function getAllProfiles(): Promise<Profile[]> {
         const nextRole = roles[p.id] ?? p.role
         const patched = patches[p.id] ?? {}
         const ban = bans[p.id]
+        const streakState = getDemoStreakState(p.id, p)
         return {
           ...p,
           ...patched,
           ...(ban ?? {}),
+          study_seconds: getDemoStudySeconds(p.id, p.study_seconds ?? 0),
+          current_streak: streakState.current_streak,
+          longest_streak: streakState.longest_streak,
+          last_streak_date: streakState.last_streak_date,
           role: nextRole,
           requested_teacher: nextRole === 'student' ? Boolean(patched.requested_teacher ?? p.requested_teacher) : false,
         }
@@ -3269,4 +3519,465 @@ export async function getManagedContents(authorId: string, isAdmin: boolean): Pr
   const { data, error } = await q
   fail(error)
   return (data ?? []) as unknown as Content[]
+}
+
+// ---------------------------------------------------------------
+// Bildirimler (public.notifications)
+// ---------------------------------------------------------------
+function getMergedDemoNotifications(userId: string): AppNotification[] {
+  const added = demoStore.get<AppNotification[]>('notifications_added', [])
+  const readIds = new Set(demoStore.get<string[]>(`notifications_read:${userId}`, []))
+  const all = [...added, ...mockNotifications].filter((n) => n.user_id === userId)
+  return all
+    .map((n) => ({
+      ...n,
+      is_read: n.is_read || readIds.has(n.id),
+    }))
+    .sort((a, b) => b.created_at.localeCompare(a.created_at))
+}
+
+export async function getUnreadNotificationCount(userId: string): Promise<number> {
+  if (!userId) return 0
+  if (!supabase) {
+    return getMergedDemoNotifications(userId).filter((n) => !n.is_read).length
+  }
+
+  const uid = await resolveSupabaseUserId()
+  if (!uid) return 0
+
+  const { count, error } = await supabase
+    .from('notifications')
+    .select('id', { count: 'exact', head: true })
+    .eq('user_id', uid)
+    .eq('is_read', false)
+
+  if (error) {
+    if (error.code === '42P01' || error.code === 'PGRST205') return 0
+    fail(error)
+  }
+  return count ?? 0
+}
+
+export async function getNotifications(
+  userId: string,
+  limit = 25,
+): Promise<{ items: AppNotification[]; unreadCount: number }> {
+  if (!userId) return { items: [], unreadCount: 0 }
+
+  if (!supabase) {
+    await demoDelay(120)
+    const all = getMergedDemoNotifications(userId)
+    return {
+      items: all.slice(0, limit),
+      unreadCount: all.filter((n) => !n.is_read).length,
+    }
+  }
+
+  const uid = await resolveSupabaseUserId()
+  if (!uid) return { items: [], unreadCount: 0 }
+
+  const [listRes, countRes] = await Promise.all([
+    supabase
+      .from('notifications')
+      .select('id, user_id, actor_id, type, title, body, link, is_read, created_at')
+      .eq('user_id', uid)
+      .order('created_at', { ascending: false })
+      .limit(Math.max(1, Math.min(50, limit))),
+    supabase
+      .from('notifications')
+      .select('id', { count: 'exact', head: true })
+      .eq('user_id', uid)
+      .eq('is_read', false),
+  ])
+
+  if (listRes.error && (listRes.error.code === '42P01' || listRes.error.code === 'PGRST205')) {
+    return { items: [], unreadCount: 0 }
+  }
+  fail(listRes.error)
+  if (countRes.error && countRes.error.code !== '42P01' && countRes.error.code !== 'PGRST205') {
+    fail(countRes.error)
+  }
+
+  type RawNotification = {
+    id: string
+    user_id: string
+    actor_id: string | null
+    type: string
+    title: string
+    body: string | null
+    link: string | null
+    is_read: boolean
+    created_at: string
+  }
+
+  const rows = (listRes.data ?? []) as RawNotification[]
+  const actorIds = Array.from(new Set(rows.map((r) => r.actor_id).filter(isUuid)))
+  const actorMap = new Map<string, AuthorSummary>()
+
+  if (actorIds.length > 0) {
+    const { data: profs } = await supabase
+      .from('profiles')
+      .select('id, full_name, avatar_url, role')
+      .in('id', actorIds)
+    for (const p of (profs ?? []) as AuthorSummary[]) {
+      actorMap.set(p.id, p)
+    }
+  }
+
+  const normalizeType = (raw: string): NotificationType =>
+    raw === 'forum_reply' || raw === 'comment_like' || raw === 'system' ? raw : 'system'
+
+  const items: AppNotification[] = rows.map((r) => ({
+    id: r.id,
+    user_id: r.user_id,
+    actor_id: r.actor_id ?? null,
+    type: normalizeType(r.type),
+    title: r.title,
+    body: r.body ?? null,
+    link: r.link ?? null,
+    is_read: Boolean(r.is_read),
+    created_at: r.created_at,
+    actor: r.actor_id ? (actorMap.get(r.actor_id) ?? null) : null,
+  }))
+
+  return {
+    items,
+    unreadCount: countRes.count ?? items.filter((n) => !n.is_read).length,
+  }
+}
+
+export async function markNotificationRead(notificationId: string, userId?: string | null): Promise<void> {
+  if (!notificationId) return
+  if (!supabase) {
+    if (!userId) return
+    const key = `notifications_read:${userId}`
+    const current = demoStore.get<string[]>(key, [])
+    if (!current.includes(notificationId)) {
+      demoStore.set(key, [...current, notificationId])
+    }
+    return
+  }
+
+  const uid = await resolveSupabaseUserId()
+  if (!uid || !isUuid(notificationId)) return
+
+  const { error } = await supabase
+    .from('notifications')
+    .update({ is_read: true })
+    .eq('id', notificationId)
+    .eq('user_id', uid)
+  fail(error)
+}
+
+export async function markAllNotificationsRead(userId: string): Promise<void> {
+  if (!userId) return
+  if (!supabase) {
+    const allIds = getMergedDemoNotifications(userId).map((n) => n.id)
+    demoStore.set(`notifications_read:${userId}`, Array.from(new Set(allIds)))
+    return
+  }
+
+  const uid = await resolveSupabaseUserId()
+  if (!uid) return
+
+  const { error } = await supabase
+    .from('notifications')
+    .update({ is_read: true })
+    .eq('user_id', uid)
+    .eq('is_read', false)
+  fail(error)
+}
+
+// ---------------------------------------------------------------
+// Raporlar / Şikayet Sistemi (public.reports)
+// ---------------------------------------------------------------
+function getMergedDemoReports(): ContentReport[] {
+  const added = demoStore.get<ContentReport[]>('reports_added', [])
+  const statusMap = demoStore.get<Record<string, ReportStatus>>('reports_status', {})
+  return [...added, ...mockReports]
+    .map((r) => ({
+      ...r,
+      status: statusMap[r.id] ?? r.status,
+    }))
+    .sort((a, b) => b.created_at.localeCompare(a.created_at))
+}
+
+export async function createReport(input: CreateReportInput, reporterId: string): Promise<void> {
+  const cleanReason = input.reason.trim().slice(0, 1000)
+  if (cleanReason.length < 3) {
+    throw new Error('Lütfen en az 3 karakterlik bir şikayet sebebi belirtin.')
+  }
+  if (input.target_type !== 'forum_post' && input.target_type !== 'forum_comment') {
+    throw new Error('Geçersiz rapor hedefi.')
+  }
+  if (!input.target_id.trim()) {
+    throw new Error('Şikayet edilecek içerik bulunamadı.')
+  }
+
+  if (!supabase) {
+    await demoDelay(180)
+    assertDemoNotBanned(reporterId)
+    let targetUserId = input.target_user_id ?? null
+    if (input.target_type === 'forum_post') {
+      const topic = getMergedDemoTopics(true).find((t) => t.id === input.target_id)
+      if (!topic) throw new Error('Şikayet edilen forum gönderisi bulunamadı.')
+      targetUserId = topic.author_id
+    } else {
+      const reply = getMergedDemoReplies(true).find((r) => r.id === input.target_id)
+      if (!reply) throw new Error('Şikayet edilen yorum bulunamadı.')
+      targetUserId = reply.author_id
+    }
+
+    const report: ContentReport = {
+      id: `rep-custom-${crypto.randomUUID()}`,
+      reporter_id: reporterId,
+      target_type: input.target_type,
+      target_id: input.target_id,
+      target_user_id: targetUserId,
+      reason: cleanReason,
+      status: 'open',
+      created_at: new Date().toISOString(),
+    }
+    const existing = demoStore.get<ContentReport[]>('reports_added', [])
+    demoStore.set('reports_added', [report, ...existing])
+    return
+  }
+
+  const uid = await resolveSupabaseUserId({ required: true })
+  if (!isUuid(input.target_id)) {
+    throw new Error('Geçersiz içerik kimliği.')
+  }
+
+  // Not: normal üyelerin public.reports tablosunda SELECT yetkisi yoktur; .select() kullanılmaz.
+  const { error } = await supabase.from('reports').insert({
+    reporter_id: uid!,
+    target_type: input.target_type,
+    target_id: input.target_id,
+    target_user_id: toUuidOrNull(input.target_user_id),
+    reason: cleanReason,
+    status: 'open',
+  })
+  fail(error)
+}
+
+export async function getReports(statusFilter?: ReportStatus): Promise<ContentReport[]> {
+  if (!supabase) {
+    await demoDelay(150)
+    const allTopics = getMergedDemoTopics(true)
+    const allReplies = getMergedDemoReplies(true)
+    const deletedUsers = new Set(demoStore.get<string[]>('users_deleted', []))
+    const profileOf = (id: string | null): AuthorSummary | null => {
+      if (!id || deletedUsers.has(id)) return null
+      const p = mockProfiles.find((x) => x.id === id)
+      return p ? { id: p.id, full_name: p.full_name, avatar_url: p.avatar_url, role: p.role } : null
+    }
+
+    return getMergedDemoReports()
+      .filter((r) => !statusFilter || r.status === statusFilter)
+      .map((r) => {
+        let preview: ContentReport['target_preview'] = null
+        if (r.target_type === 'forum_post') {
+          const t = allTopics.find((x) => x.id === r.target_id)
+          preview = t
+            ? { title: t.title, excerpt: t.body.slice(0, 260), topic_id: t.id, exists: true }
+            : { title: 'Silinmiş forum konusu', excerpt: 'Bu içerik sistemden kaldırılmış.', topic_id: null, exists: false }
+        } else {
+          const rep = allReplies.find((x) => x.id === r.target_id)
+          const parent = rep ? allTopics.find((x) => x.id === rep.topic_id) : null
+          preview = rep
+            ? {
+                title: parent?.title ?? 'Forum yorumu',
+                excerpt: rep.body.slice(0, 260),
+                topic_id: rep.topic_id,
+                exists: true,
+              }
+            : { title: 'Silinmiş forum yorumu', excerpt: 'Bu yorum sistemden kaldırılmış.', topic_id: null, exists: false }
+        }
+        return {
+          ...r,
+          reporter: profileOf(r.reporter_id),
+          target_user: profileOf(r.target_user_id),
+          target_preview: preview,
+        }
+      })
+  }
+
+  let q = supabase
+    .from('reports')
+    .select('id, reporter_id, target_type, target_id, target_user_id, reason, status, created_at')
+    .order('created_at', { ascending: false })
+    .limit(150)
+
+  if (statusFilter) {
+    q = q.eq('status', statusFilter)
+  }
+
+  const { data, error } = await q
+  if (error && (error.code === '42P01' || error.code === 'PGRST205')) {
+    return []
+  }
+  fail(error)
+
+  type RawReportRow = {
+    id: string
+    reporter_id: string
+    target_type: ReportTargetType
+    target_id: string
+    target_user_id: string | null
+    reason: string
+    status: ReportStatus
+    created_at: string
+  }
+
+  const rows = (data ?? []) as RawReportRow[]
+  if (!rows.length) return []
+
+  const userIds = Array.from(
+    new Set(
+      rows
+        .flatMap((r) => [r.reporter_id, r.target_user_id])
+        .filter(isUuid),
+    ),
+  )
+  const postIds = Array.from(
+    new Set(rows.filter((r) => r.target_type === 'forum_post').map((r) => r.target_id).filter(isUuid)),
+  )
+  const commentIds = Array.from(
+    new Set(rows.filter((r) => r.target_type === 'forum_comment').map((r) => r.target_id).filter(isUuid)),
+  )
+
+  const [profsRes, postsRes, commentsRes] = await Promise.all([
+    userIds.length
+      ? supabase.from('profiles').select('id, full_name, avatar_url, role').in('id', userIds)
+      : Promise.resolve({ data: [], error: null }),
+    postIds.length
+      ? supabase.from('forum_topics').select('id, title, body, author_id').in('id', postIds)
+      : Promise.resolve({ data: [], error: null }),
+    commentIds.length
+      ? supabase
+          .from('forum_replies')
+          .select('id, topic_id, body, author_id, topic:forum_topics(id, title)')
+          .in('id', commentIds)
+      : Promise.resolve({ data: [], error: null }),
+  ])
+
+  const profMap = new Map<string, AuthorSummary>()
+  for (const p of (profsRes.data ?? []) as AuthorSummary[]) {
+    profMap.set(p.id, p)
+  }
+
+  type PostPreviewRow = { id: string; title: string; body: string; author_id: string }
+  const postMap = new Map<string, PostPreviewRow>()
+  for (const p of (postsRes.data ?? []) as PostPreviewRow[]) {
+    postMap.set(p.id, p)
+  }
+
+  type CommentPreviewRow = {
+    id: string
+    topic_id: string
+    body: string
+    author_id: string
+    topic: { id: string; title: string } | null
+  }
+  const commentMap = new Map<string, CommentPreviewRow>()
+  for (const c of (commentsRes.data ?? []) as unknown as CommentPreviewRow[]) {
+    commentMap.set(c.id, c)
+  }
+
+  return rows.map((r) => {
+    let preview: ContentReport['target_preview'] = null
+    let effectiveTargetUserId = r.target_user_id
+    if (r.target_type === 'forum_post') {
+      const post = postMap.get(r.target_id)
+      if (post) {
+        effectiveTargetUserId = effectiveTargetUserId ?? post.author_id
+        preview = {
+          title: post.title,
+          excerpt: post.body.slice(0, 260),
+          topic_id: post.id,
+          exists: true,
+        }
+      } else {
+        preview = {
+          title: 'Silinmiş forum konusu',
+          excerpt: 'Bu içerik kalıcı olarak silinmiş.',
+          topic_id: null,
+          exists: false,
+        }
+      }
+    } else {
+      const comment = commentMap.get(r.target_id)
+      if (comment) {
+        effectiveTargetUserId = effectiveTargetUserId ?? comment.author_id
+        preview = {
+          title: comment.topic?.title ?? 'Forum yorumu',
+          excerpt: comment.body.slice(0, 260),
+          topic_id: comment.topic_id,
+          exists: true,
+        }
+      } else {
+        preview = {
+          title: 'Silinmiş forum yorumu',
+          excerpt: 'Bu yorum kalıcı olarak silinmiş.',
+          topic_id: null,
+          exists: false,
+        }
+      }
+    }
+
+    return {
+      ...r,
+      target_user_id: effectiveTargetUserId,
+      reporter: profMap.get(r.reporter_id) ?? null,
+      target_user: effectiveTargetUserId ? (profMap.get(effectiveTargetUserId) ?? null) : null,
+      target_preview: preview,
+    }
+  })
+}
+
+export async function updateReportStatus(reportId: string, status: ReportStatus): Promise<void> {
+  if (!supabase) {
+    await demoDelay(140)
+    const statusMap = demoStore.get<Record<string, ReportStatus>>('reports_status', {})
+    statusMap[reportId] = status
+    demoStore.set('reports_status', statusMap)
+    return
+  }
+
+  const { data, error } = await supabase
+    .from('reports')
+    .update({ status })
+    .eq('id', reportId)
+    .select('id')
+    .maybeSingle()
+  fail(error)
+  if (!data) {
+    throw new Error('Rapor durumu güncellenemedi veya yetkiniz yok.')
+  }
+}
+
+export async function resolveReportsForTarget(
+  targetType: ReportTargetType,
+  targetId: string,
+  status: 'resolved' | 'dismissed' = 'resolved',
+): Promise<void> {
+  if (!supabase) {
+    const statusMap = demoStore.get<Record<string, ReportStatus>>('reports_status', {})
+    for (const r of getMergedDemoReports()) {
+      if (r.target_type === targetType && r.target_id === targetId && r.status === 'open') {
+        statusMap[r.id] = status
+      }
+    }
+    demoStore.set('reports_status', statusMap)
+    return
+  }
+
+  if (!isUuid(targetId)) return
+  const { error } = await supabase
+    .from('reports')
+    .update({ status })
+    .eq('target_type', targetType)
+    .eq('target_id', targetId)
+    .eq('status', 'open')
+  fail(error)
 }

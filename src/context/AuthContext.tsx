@@ -6,12 +6,13 @@ import { getDemoProfile } from '../data/mockData'
 import {
   fetchProfile,
   getDemoProfilePatch,
+  getDemoStreakState,
   getDemoStudySeconds,
   incrementStudySeconds,
   updateProfile as apiUpdateProfile,
   type ProfilePatch,
 } from '../services/api'
-import type { Profile, Role } from '../types'
+import type { Profile, Role, StudyProgressUpdate } from '../types'
 
 export type AuthMode = 'login' | 'register' | 'forgot'
 
@@ -72,6 +73,9 @@ type AuthContextValue = {
   signInAsDemo: (role: 'student' | 'admin') => void
   signOut: () => Promise<void>
   updateProfile: (patch: ProfilePatch) => Promise<void>
+  syncStreakProgress: (
+    patch: Pick<StudyProgressUpdate, 'current_streak' | 'longest_streak' | 'last_streak_date'>,
+  ) => void
   // Giriş modalı
   authModal: { open: boolean; mode: AuthMode }
   openAuth: (mode?: AuthMode) => void
@@ -104,10 +108,16 @@ export function translateAuthError(message: string): string {
 
 function loadDemoProfile(role: 'student' | 'admin'): Profile {
   const base = getDemoProfile(role)
+  const streak = getDemoStreakState(base.id, base)
   return {
     ...base,
     ...getDemoProfilePatch(base.id),
     study_seconds: getDemoStudySeconds(base.id, base.study_seconds ?? 0),
+    current_streak: streak.current_streak,
+    longest_streak: streak.longest_streak,
+    last_streak_date: streak.last_streak_date,
+    daily_study_seconds: streak.daily_study_seconds,
+    daily_study_date: streak.daily_study_date,
   }
 }
 
@@ -371,6 +381,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [profile, session],
   )
 
+  const syncStreakProgress = useCallback(
+    (patch: Pick<StudyProgressUpdate, 'current_streak' | 'longest_streak' | 'last_streak_date'>) => {
+      setProfile((prev) => {
+        if (!prev) return prev
+        return {
+          ...prev,
+          ...(patch.current_streak !== undefined ? { current_streak: patch.current_streak } : {}),
+          ...(patch.longest_streak !== undefined ? { longest_streak: patch.longest_streak } : {}),
+          ...(patch.last_streak_date !== undefined ? { last_streak_date: patch.last_streak_date } : {}),
+        }
+      })
+    },
+    [],
+  )
+
   const openAuth = useCallback((mode: AuthMode = 'login') => setAuthModal({ open: true, mode }), [])
   const closeAuth = useCallback(() => setAuthModal((s) => ({ ...s, open: false })), [])
 
@@ -397,9 +422,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (disposed || inFlight || document.visibilityState !== 'visible') return
       inFlight = true
       void incrementStudySeconds(60, activeUserId)
-        .then((nextTotal) => {
-          if (disposed || nextTotal === null) return
-          setProfile((prev) => (prev && prev.id === activeUserId ? { ...prev, study_seconds: nextTotal } : prev))
+        .then((progress) => {
+          if (disposed || !progress) return
+          setProfile((prev) =>
+            prev && prev.id === activeUserId
+              ? {
+                  ...prev,
+                  study_seconds: progress.study_seconds,
+                  ...(progress.daily_study_seconds !== undefined
+                    ? { daily_study_seconds: progress.daily_study_seconds }
+                    : {}),
+                  ...(progress.daily_study_date !== undefined
+                    ? { daily_study_date: progress.daily_study_date }
+                    : {}),
+                  ...(progress.current_streak !== undefined ? { current_streak: progress.current_streak } : {}),
+                  ...(progress.longest_streak !== undefined ? { longest_streak: progress.longest_streak } : {}),
+                  ...(progress.last_streak_date !== undefined ? { last_streak_date: progress.last_streak_date } : {}),
+                }
+              : prev,
+          )
         })
         .catch(() => undefined)
         .finally(() => {
@@ -485,6 +526,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       signInAsDemo,
       signOut,
       updateProfile,
+      syncStreakProgress,
       authModal,
       openAuth,
       closeAuth,
