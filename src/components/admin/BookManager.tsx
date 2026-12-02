@@ -301,7 +301,7 @@ export function BookManager({
 
   return (
     <div className="space-y-8">
-      <form ref={formTopRef} onSubmit={handleSubmit} className="card p-6 sm:p-7">
+      <form ref={formTopRef} onSubmit={handleSubmit} className="card p-4 sm:p-7">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <p className="eyebrow">Kitap Mağazası (/kitaplar)</p>
@@ -535,8 +535,8 @@ export function BookManager({
                     />
                   </label>
                   {uploadedPdfName && (
-                    <span className="inline-flex items-center gap-1 rounded-md bg-success-soft px-2 py-1 text-[11px] font-bold text-success">
-                      {uploadedPdfName}
+                    <span className="inline-flex max-w-full items-center gap-1 rounded-md bg-success-soft px-2 py-1 text-[11px] font-bold text-success">
+                      <span className="min-w-0 truncate">{uploadedPdfName}</span>
                       <button
                         type="button"
                         onClick={() => {
@@ -548,13 +548,14 @@ export function BookManager({
                           setUploadedPdfName(null)
                         }}
                         aria-label="Yüklenen PDF'i kaldır"
+                        className="shrink-0"
                       >
                         <X className="size-3" />
                       </button>
                     </span>
                   )}
                 </div>
-                <p className="mt-2 text-[11px] text-muted">
+                <p className="mt-2 text-[11px] break-words text-muted">
                   {r2Enabled
                     ? `Cloudflare R2 (${uploadApiUrl}) üzerinden en fazla 25 MB PDF yüklenir; boş bırakılırsa otomatik örnek okuyucu açılır.`
                     : 'Demo Modu aktif (Supabase env tanımlı değil) — dosya tarayıcıda saklanır; boş bırakılsa bile otomatik örnek sayfa okuyucu oluşturulur.'}
@@ -711,9 +712,9 @@ export function BookManager({
           </Alert>
         )}
 
-        <div className="mt-6 flex flex-wrap justify-end gap-2.5 border-t border-line pt-5">
+        <div className="mt-6 flex flex-col-reverse gap-2.5 border-t border-line pt-5 sm:flex-row sm:flex-wrap sm:justify-end">
           {editingId && (
-            <Button variant="ghost" onClick={resetForm}>
+            <Button variant="ghost" onClick={resetForm} className="w-full sm:w-auto">
               Vazgeç
             </Button>
           )}
@@ -723,6 +724,7 @@ export function BookManager({
             loading={busy}
             disabled={uploadingCover || uploadingPdf}
             icon={editingId ? <Save className="size-4" aria-hidden /> : <Plus className="size-4" aria-hidden />}
+            className="w-full sm:w-auto"
           >
             {editingId ? 'Değişiklikleri Kaydet' : 'Kitabı Mağazaya Ekle'}
           </Button>
@@ -731,8 +733,8 @@ export function BookManager({
 
       {/* Kayıtlı Kitaplar Listesi */}
       <div className="space-y-3">
-        <div className="flex items-center justify-between gap-3">
-          <h3 className="text-lg font-extrabold text-ink">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-base font-extrabold text-ink sm:text-lg">
             Mağazadaki Kitaplar ({books.data?.length ?? 0})
           </h3>
           <Link to="/kitaplar" className="inline-flex items-center gap-1 text-xs font-bold text-brand hover:underline">
@@ -747,11 +749,11 @@ export function BookManager({
               <RowSkeleton />
             </>
           ) : books.error ? (
-            <div className="p-5">
+            <div className="p-4 sm:p-5">
               <ErrorState message={books.error} onRetry={books.reload} />
             </div>
           ) : !books.data?.length ? (
-            <div className="p-6">
+            <div className="p-5 sm:p-6">
               <EmptyState icon={<BookMarked className="size-6" />} title="Mağazada kitap bulunmuyor" />
             </div>
           ) : (
@@ -761,7 +763,7 @@ export function BookManager({
               return (
                 <div
                   key={b.id}
-                  className={`flex flex-wrap items-center justify-between gap-4 px-5 py-4 transition ${
+                  className={`flex flex-col gap-3 px-4 py-4 transition sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:px-5 ${
                     isEditing ? 'bg-sun-soft/45' : 'hover:bg-paper/60'
                   }`}
                 >
@@ -776,7 +778,7 @@ export function BookManager({
                       </div>
                       <Link
                         to={`/kitaplar/${b.slug}`}
-                        className="mt-1 block truncate font-semibold text-ink hover:text-brand"
+                        className="mt-1 block line-clamp-2 font-semibold break-words text-ink hover:text-brand sm:truncate"
                       >
                         {b.title}
                       </Link>
@@ -786,7 +788,7 @@ export function BookManager({
                     </div>
                   </div>
 
-                  <div className="flex shrink-0 items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5 self-end sm:shrink-0 sm:self-auto">
                     <Link
                       to={`/kitaplar/${b.slug}`}
                       className="inline-flex h-8 items-center gap-1 rounded-lg border border-line-strong bg-card px-2.5 text-xs font-bold text-ink hover:border-ink dark:hover:border-sun/60"

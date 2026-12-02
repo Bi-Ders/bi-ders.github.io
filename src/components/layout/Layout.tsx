@@ -15,8 +15,10 @@ export function Layout() {
         İçeriğe geç
       </a>
       <DemoBanner />
-      <BannedAccountModal />
-      <Header />
+      <div className="sticky top-0 z-40">
+        <BannedAccountModal />
+        <Header />
+      </div>
       <ScrollToTop />
       <main id="main" className="flex-1">
         <Outlet />

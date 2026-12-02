@@ -12,6 +12,7 @@ import {
   PinOff,
   Send,
   Shield,
+  ShieldAlert,
   ThumbsUp,
   Trash2,
   Unlock,
@@ -32,7 +33,7 @@ import {
   toggleReplyAccepted,
   updateForumTopic,
 } from '../services/api'
-import { cn, formatDate, timeAgo } from '../lib/utils'
+import { cn, formatDate, formatRemainingBanTime, timeAgo } from '../lib/utils'
 import { Avatar, Badge, CategoryTag, RoleBadge } from '../components/ui/Display'
 import { Button, ButtonLink } from '../components/ui/Button'
 import { Alert, EmptyState, ErrorState, Skeleton } from '../components/ui/Feedback'
@@ -40,9 +41,9 @@ import { Alert, EmptyState, ErrorState, Skeleton } from '../components/ui/Feedba
 export function ForumDetailPage() {
   const { id = '' } = useParams()
   const navigate = useNavigate()
-  const { user, profile, isStaff, isAdmin, openAuth } = useAuth()
+  const { user, profile, isStaff, isAdmin, isBanned, openAuth } = useAuth()
   /** Onaylı öğretmen (yönetici değil): silme işlemi gizli silme talebine dönüşür */
-  const isTeacherModerator = isStaff && !isAdmin
+  const isTeacherModerator = isStaff && !isAdmin && !isBanned
   const { data, error, loading, reload, setData } = useAsync(() => getForumTopic(id), [id])
 
   const [fav, setFav] = useState(false)
@@ -155,6 +156,10 @@ export function ForumDetailPage() {
 
   const handleFavorite = async () => {
     if (!user) return openAuth('login')
+    if (isBanned) {
+      setTopicActionError('Hesabınız kısıtlı olduğu için bu işlemi gerçekleştiremezsiniz.')
+      return
+    }
     if (!data || favBusy) return
     setFavBusy(true)
     setTopicActionError(null)
@@ -169,6 +174,10 @@ export function ForumDetailPage() {
 
   const handleTopicLike = async () => {
     if (!user) return openAuth('login')
+    if (isBanned) {
+      setTopicActionError('Hesabınız kısıtlı olduğu için beğeni gönderemezsiniz.')
+      return
+    }
     if (!data) return
     const key = `topic:${data.topic.id}`
     if (likeBusyKey === key) return
@@ -197,6 +206,10 @@ export function ForumDetailPage() {
 
   const handleReplyLike = async (replyId: string, defaultCount: number) => {
     if (!user) return openAuth('login')
+    if (isBanned) {
+      setReplyActionError('Hesabınız kısıtlı olduğu için beğeni gönderemezsiniz.')
+      return
+    }
     const key = `reply:${replyId}`
     if (likeBusyKey === key) return
     setLikeBusyKey(key)
@@ -229,6 +242,10 @@ export function ForumDetailPage() {
   const handleReplySubmit = async (e: FormEvent) => {
     e.preventDefault()
     if (!user) return openAuth('login')
+    if (isBanned) {
+      setReplyError('Hesabınız kısıtlı olduğu için yorum gönderemezsiniz.')
+      return
+    }
     if (!data) return
     setReplyError(null)
     if (replyBody.trim().length < 2) {
@@ -392,7 +409,7 @@ export function ForumDetailPage() {
       </Link>
 
       {/* Öğretmen / Yönetici Moderasyon Çubuğu */}
-      {isStaff && (
+      {isStaff && !isBanned && (
         <div className="mt-5 rounded-2xl border border-ink/15 bg-paper-deep/80 p-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <span className="inline-flex items-center gap-2 text-xs font-extrabold tracking-wider text-ink uppercase">
@@ -504,10 +521,12 @@ export function ForumDetailPage() {
             )}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               variant={topicLikeState.liked ? 'primary' : 'secondary'}
               size="sm"
+              disabled={isBanned}
+              title={isBanned ? 'Hesabınız kısıtlı olduğu için beğeni gönderemezsiniz' : undefined}
               loading={likeBusyKey === `topic:${topic.id}`}
               onClick={() => void handleTopicLike()}
               aria-pressed={topicLikeState.liked}
@@ -520,6 +539,8 @@ export function ForumDetailPage() {
             <Button
               variant={fav ? 'sun' : 'secondary'}
               size="sm"
+              disabled={isBanned}
+              title={isBanned ? 'Hesabınız kısıtlı olduğu için kaydedemezsiniz' : undefined}
               loading={favBusy}
               onClick={() => void handleFavorite()}
               icon={fav ? <BookmarkCheck className="size-4" /> : <Bookmark className="size-4" />}
@@ -594,11 +615,12 @@ export function ForumDetailPage() {
             {replyActionError && <Alert tone="error">{replyActionError}</Alert>}
             {replies.map((r) => {
               const likeState = getReplyLikeState(r.id, r.like_count ?? 0)
-              const canDeleteReply = Boolean(user && (isStaff || r.author_id === user.id))
+              const canDeleteReply = Boolean(user && !isBanned && (isStaff || r.author_id === user.id))
               return (
                 <div
                   key={r.id}
-                  className={cn('card p-5', r.is_accepted && 'border-success bg-success-soft/30')}
+                  id={`yorum-${r.id}`}
+                  className={cn('card scroll-mt-36 p-5', r.is_accepted && 'border-success bg-success-soft/30')}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2.5">
@@ -639,11 +661,12 @@ export function ForumDetailPage() {
                   <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-line/70 pt-3">
                     <button
                       type="button"
-                      disabled={likeBusyKey === `reply:${r.id}`}
+                      disabled={isBanned || likeBusyKey === `reply:${r.id}`}
+                      title={isBanned ? 'Hesabınız kısıtlı olduğu için beğeni gönderemezsiniz' : undefined}
                       onClick={() => void handleReplyLike(r.id, r.like_count ?? 0)}
                       aria-pressed={likeState.liked}
                       className={cn(
-                        'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold transition disabled:opacity-60',
+                        'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-55',
                         likeState.liked
                           ? 'border-brand bg-brand-soft text-brand-dark'
                           : 'border-line bg-card text-muted hover:border-ink hover:text-ink dark:hover:border-sun/60',
@@ -654,8 +677,8 @@ export function ForumDetailPage() {
                       <span>({likeState.count})</span>
                     </button>
 
-                    <div className="flex items-center gap-2">
-                      {canAcceptSolution && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      {canAcceptSolution && !isBanned && (
                         <button
                           type="button"
                           onClick={() => void handleAcceptReply(r.id, r.is_accepted)}
@@ -729,6 +752,14 @@ export function ForumDetailPage() {
               Giriş Yap
             </Button>
           </div>
+        ) : isBanned ? (
+          <Alert tone="error" className="mt-3 flex items-start gap-2.5">
+            <ShieldAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
+            <div className="min-w-0 text-sm">
+              <strong>Hesabınız kısıtlanmıştır</strong> ({formatRemainingBanTime(profile?.banned_until)}). Kısıtlama
+              süresince bu konuya yorum yazamaz ve beğeni gönderemezsiniz.
+            </div>
+          </Alert>
         ) : (
           <form onSubmit={handleReplySubmit} className="card mt-3 space-y-4 p-5 sm:p-6">
             <div>

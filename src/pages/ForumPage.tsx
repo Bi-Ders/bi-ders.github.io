@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { CheckCircle2, Eye, Lock, MessageSquare, Pin, Plus, Search, ThumbsUp, X } from 'lucide-react'
+import { CheckCircle2, Eye, Lock, MessageSquare, Pin, Plus, Search, ShieldAlert, ThumbsUp, X } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { useAsync, useLockBody, usePageMeta } from '../hooks'
 import { createForumTopic, getCategories, getForumTopics, getUserForumLikes } from '../services/api'
-import { cn, formatNumber, timeAgo } from '../lib/utils'
+import { cn, formatNumber, formatRemainingBanTime, timeAgo } from '../lib/utils'
 import { Avatar, Badge, CategoryTag, Chip, PageHeader } from '../components/ui/Display'
 import { Button } from '../components/ui/Button'
 import { Alert, EmptyState, ErrorState, RowSkeleton } from '../components/ui/Feedback'
@@ -15,7 +15,7 @@ type StatusFilter = '' | 'solved' | 'open'
 
 export function ForumPage() {
   usePageMeta('Forum', 'Takıldığın soruları sor, diğer öğrencilerle ve öğretmenlerle birlikte çöz.')
-  const { user, profile, openAuth } = useAuth()
+  const { user, profile, isBanned, openAuth } = useAuth()
   const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
   const categorySlug = params.get('kategori') ?? ''
@@ -71,13 +71,16 @@ export function ForumPage() {
         actions={
           <Button
             variant="sun"
+            disabled={isBanned}
+            title={isBanned ? 'Hesabınız kısıtlı olduğu için yeni konu açamazsınız' : undefined}
             icon={<Plus className="size-4" aria-hidden />}
             onClick={() => {
               if (!user) return openAuth('login')
+              if (isBanned) return
               setModalOpen(true)
             }}
           >
-            Yeni Konu Aç
+            {isBanned ? 'Kısıtlı Hesap' : 'Yeni Konu Aç'}
           </Button>
         }
       >
@@ -119,6 +122,16 @@ export function ForumPage() {
       </PageHeader>
 
       <section className="container-page py-10">
+        {isBanned && (
+          <Alert tone="error" className="mb-6 flex items-start gap-2.5">
+            <ShieldAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
+            <div className="min-w-0 text-sm">
+              <strong>Hesabınız kısıtlanmıştır</strong> ({formatRemainingBanTime(profile?.banned_until)}). Kısıtlama
+              süresince forumda yeni konu açamaz, yorum yazamaz ve beğeni gönderemezsiniz.
+            </div>
+          </Alert>
+        )}
+
         {topics.loading ? (
           <div className="card divide-y divide-line overflow-hidden">
             {Array.from({ length: 5 }, (_, i) => (
@@ -139,15 +152,17 @@ export function ForumPage() {
                     Filtreleri temizle
                   </Button>
                 )}
-                <Button
-                  icon={<Plus className="size-4" aria-hidden />}
-                  onClick={() => {
-                    if (!user) return openAuth('login')
-                    setModalOpen(true)
-                  }}
-                >
-                  Yeni Konu Aç
-                </Button>
+                {!isBanned && (
+                  <Button
+                    icon={<Plus className="size-4" aria-hidden />}
+                    onClick={() => {
+                      if (!user) return openAuth('login')
+                      setModalOpen(true)
+                    }}
+                  >
+                    Yeni Konu Aç
+                  </Button>
+                )}
               </div>
             }
           />
@@ -238,7 +253,7 @@ export function ForumPage() {
         )}
       </section>
 
-      {modalOpen && user && (
+      {modalOpen && user && !isBanned && (
         <NewTopicModal
           categories={categories.data ?? []}
           author={{

@@ -144,7 +144,7 @@ export function ActivityManager({
 
   return (
     <div className="space-y-8">
-      <form onSubmit={handleSubmit} className="card space-y-5 p-6 sm:p-7">
+      <form onSubmit={handleSubmit} className="card space-y-5 p-4 sm:p-7">
         <div>
           <p className="eyebrow">Oyun &amp; Etkinlikler (/etkinlikler)</p>
           <h2 className="mt-1 text-xl font-extrabold text-ink">Iframe Etkinlik veya Eğitsel Oyun Ekle</h2>
@@ -322,7 +322,7 @@ export function ActivityManager({
                 <span className="font-semibold text-danger">{urlCheck.error}</span>
               )
             ) : (
-              <span className="text-muted">Desteklenen sağlayıcılar: {allowedEmbedDomainsText}</span>
+              <span className="min-w-0 break-words text-muted">Desteklenen sağlayıcılar: {allowedEmbedDomainsText}</span>
             )}
 
             {urlCheck?.valid && urlCheck.normalized && (
@@ -390,7 +390,7 @@ export function ActivityManager({
         )}
 
         <div className="flex justify-end">
-          <Button type="submit" variant="sun" loading={busy} icon={<Plus className="size-4" aria-hidden />}>
+          <Button type="submit" variant="sun" loading={busy} icon={<Plus className="size-4" aria-hidden />} className="w-full sm:w-auto">
             Etkinliği Yayınla
           </Button>
         </div>
@@ -398,8 +398,8 @@ export function ActivityManager({
 
       {/* Kayıtlı Oyun ve Etkinlikler Listesi */}
       <div className="space-y-3">
-        <div className="flex items-center justify-between gap-3">
-          <h3 className="text-lg font-extrabold text-ink">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-base font-extrabold text-ink sm:text-lg">
             Kayıtlı Oyun &amp; Etkinlikler ({activities.data?.items.length ?? 0})
           </h3>
           <Link to="/etkinlikler" className="inline-flex items-center gap-1 text-xs font-bold text-brand hover:underline">
@@ -414,16 +414,16 @@ export function ActivityManager({
               <RowSkeleton />
             </>
           ) : activities.error ? (
-            <div className="p-5">
+            <div className="p-4 sm:p-5">
               <ErrorState message={activities.error} onRetry={activities.reload} />
             </div>
           ) : !activities.data?.items.length ? (
-            <div className="p-6">
+            <div className="p-5 sm:p-6">
               <EmptyState icon={<Gamepad2 className="size-6" />} title="Henüz etkinlik eklenmedi" />
             </div>
           ) : (
             activities.data.items.map((a) => (
-              <div key={a.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 transition hover:bg-paper/60">
+              <div key={a.id} className="flex flex-col gap-3 px-4 py-4 transition hover:bg-paper/60 sm:flex-row sm:items-center sm:justify-between sm:px-5">
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <Badge tone={a.kind === 'game' ? 'sun' : 'brand'}>
@@ -432,12 +432,12 @@ export function ActivityManager({
                     <Badge tone="ink">{PROVIDER_LABELS[a.provider]}</Badge>
                     <Badge tone="neutral">{a.grade}</Badge>
                   </div>
-                  <p className="mt-1.5 truncate font-semibold text-ink">{a.title}</p>
-                  <p className="text-xs text-muted">
+                  <p className="mt-1.5 line-clamp-2 font-semibold break-words text-ink sm:truncate">{a.title}</p>
+                  <p className="text-xs break-words text-muted">
                     {a.category?.name ?? 'Genel'} · {a.unit} · {formatNumber(a.play_count)} oynanma
                   </p>
                 </div>
-                <div className="flex shrink-0 items-center gap-2">
+                <div className="flex shrink-0 items-center gap-2 self-end sm:self-auto">
                   <Link
                     to={`/etkinlikler?tur=${a.kind}`}
                     className="inline-flex h-8 items-center gap-1 rounded-lg border border-line-strong bg-card px-2.5 text-xs font-bold text-ink hover:border-ink dark:hover:border-sun/60"

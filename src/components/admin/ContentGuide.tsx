@@ -209,7 +209,7 @@ export function ContentGuide({ onNavigateTab }: { onNavigateTab: (tab: GuideTarg
   return (
     <div className="space-y-8">
       {/* Üst Karşılama & Hızlı Erişim Kartı */}
-      <div className="card relative overflow-hidden p-6 sm:p-8">
+      <div className="card relative overflow-hidden p-4 sm:p-8">
         <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
           <div className="max-w-2xl">
             <div className="inline-flex items-center gap-2 rounded-full border border-ink/15 bg-sun-soft px-3 py-1 text-xs font-bold text-ink dark:border-sun/40 dark:bg-[#1e3168] dark:text-sun">
@@ -281,23 +281,23 @@ export function ContentGuide({ onNavigateTab }: { onNavigateTab: (tab: GuideTarg
       {/* Adım Adım İçerik Kartları */}
       <div className="grid gap-6 lg:grid-cols-2">
         {visibleSections.map((section) => (
-          <article key={section.id} className="card flex flex-col justify-between p-6 sm:p-7">
+          <article key={section.id} className="card flex flex-col justify-between p-4 sm:p-7">
             <div>
               {/* Kart Başlığı */}
               <div className="flex items-start justify-between gap-4">
-                <div className="flex items-start gap-3.5">
+                <div className="flex min-w-0 items-start gap-3.5">
                   <span className="grid size-11 shrink-0 place-items-center rounded-2xl border border-ink bg-sun-soft text-ink shadow-[0_2px_0_0_var(--color-ink)] dark:border-sun/50 dark:bg-[#1e3168] dark:text-sun dark:shadow-none">
                     {section.icon}
                   </span>
-                  <div>
+                  <div className="min-w-0">
                     <Badge tone={section.badgeTone}>{section.badge}</Badge>
-                    <h3 className="mt-2 text-lg font-extrabold leading-snug text-ink">{section.title}</h3>
+                    <h3 className="mt-2 text-lg leading-snug font-extrabold break-words text-ink">{section.title}</h3>
                   </div>
                 </div>
               </div>
 
               <p className="mt-2.5 text-sm leading-relaxed text-muted">{section.subtitle}</p>
-              <p className="mt-1.5 font-mono text-[11px] text-muted">{section.routeHint}</p>
+              <p className="mt-1.5 font-mono text-[11px] break-words text-muted">{section.routeHint}</p>
 
               {/* Numaralı Adımlar */}
               <ol className="mt-5 space-y-3.5">
@@ -351,7 +351,7 @@ export function ContentGuide({ onNavigateTab }: { onNavigateTab: (tab: GuideTarg
       </div>
 
       {/* Yayınlama Öncesi Genel Kurallar */}
-      <section className="card p-6 sm:p-7" aria-labelledby="guide-rules-title">
+      <section className="card p-4 sm:p-7" aria-labelledby="guide-rules-title">
         <h3 id="guide-rules-title" className="text-base font-extrabold text-ink">
           Yayınlama Öncesi Hızlı Kontrol Listesi
         </h3>

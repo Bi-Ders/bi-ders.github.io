@@ -119,16 +119,16 @@ export function CategoryTag({ name, color, className }: { name: string; color?: 
 export function PageHeader({ eyebrow, title, description, actions, children }: { eyebrow?: string; title: ReactNode; description?: ReactNode; actions?: ReactNode; children?: ReactNode }) {
   return (
     <header className="relative z-20 border-b border-line bg-paper-deep/60">
-      <div className="container-page py-10 sm:py-14">
-        <div className="flex flex-col gap-6 sm:flex-row sm:items-end sm:justify-between">
-          <div className="max-w-2xl animate-fade-up">
-            {eyebrow && <p className="eyebrow mb-3">{eyebrow}</p>}
-            <h1 className="text-3xl font-extrabold sm:text-[42px] sm:leading-[1.1]">{title}</h1>
-            {description && <p className="mt-3 text-[17px] leading-relaxed text-muted">{description}</p>}
+      <div className="container-page py-8 sm:py-14">
+        <div className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
+          <div className="min-w-0 max-w-2xl animate-fade-up">
+            {eyebrow && <p className="eyebrow mb-2.5 break-words">{eyebrow}</p>}
+            <h1 className="text-2xl font-extrabold break-words sm:text-[42px] sm:leading-[1.1]">{title}</h1>
+            {description && <p className="mt-2.5 text-[15px] leading-relaxed text-muted sm:mt-3 sm:text-[17px]">{description}</p>}
           </div>
-          {actions && <div className="flex shrink-0 gap-3">{actions}</div>}
+          {actions && <div className="flex flex-wrap items-center gap-2.5 sm:shrink-0 sm:gap-3">{actions}</div>}
         </div>
-        {children && <div className="mt-8">{children}</div>}
+        {children && <div className="mt-6 sm:mt-8">{children}</div>}
       </div>
     </header>
   )

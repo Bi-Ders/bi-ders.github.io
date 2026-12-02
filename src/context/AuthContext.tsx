@@ -480,7 +480,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const profileLoading = Boolean(!isDemoMode && userId && profile?.id !== userId)
   const activeProfile = user && (!userId || profile?.id === userId) ? profile : null
-  const isBanned = Boolean(user && activeProfile && isBanActive(activeProfile))
+  const isBanned = Boolean(
+    user && activeProfile && activeProfile.role !== 'admin' && isBanActive(activeProfile),
+  )
   const needsOnboarding = Boolean(
     user && !loading && !profileLoading && !isBanned && isProfileIncomplete(activeProfile),
   )

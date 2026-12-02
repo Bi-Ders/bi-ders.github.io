@@ -268,7 +268,7 @@ export function ResourceManager({
   return (
     <div className="space-y-8">
       {/* İçerik / Doküman Ekleme Formu */}
-      <form onSubmit={handleSubmit} className="card space-y-5 p-6 sm:p-7">
+      <form onSubmit={handleSubmit} className="card space-y-5 p-4 sm:p-7">
         <div>
           <p className="eyebrow">Yeni Materyal Ekle</p>
           <h2 className="mt-1 text-xl font-extrabold text-ink">
@@ -499,9 +499,9 @@ export function ResourceManager({
             </div>
           ) : (
             <div className="mt-3 flex flex-wrap items-center gap-3">
-              <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-line-strong bg-card px-4 py-2.5 text-sm font-semibold text-ink transition hover:border-ink">
-                <FileUp className="size-4 text-brand" aria-hidden />
-                <span>{uploading ? 'Yükleniyor…' : 'PDF / PPTX / DOCX / ZIP Seç'}</span>
+              <label className="inline-flex max-w-full cursor-pointer items-center gap-2 rounded-xl border border-line-strong bg-card px-3.5 py-2.5 text-xs font-semibold text-ink transition hover:border-ink sm:px-4 sm:text-sm">
+                <FileUp className="size-4 shrink-0 text-brand" aria-hidden />
+                <span className="truncate">{uploading ? 'Yükleniyor…' : 'PDF / PPTX / DOCX / ZIP Seç'}</span>
                 <input
                   type="file"
                   accept=".pdf,.pptx,.docx,.zip,.webp,.png,.jpg,.jpeg,application/pdf"
@@ -512,9 +512,9 @@ export function ResourceManager({
               </label>
 
               {uploadedName ? (
-                <span className="inline-flex flex-wrap items-center gap-2 rounded-xl border border-success/30 bg-success-soft px-3 py-1.5 text-xs font-bold text-success">
-                  <FileText className="size-3.5" aria-hidden />
-                  <span>
+                <span className="inline-flex max-w-full flex-wrap items-center gap-2 rounded-xl border border-success/30 bg-success-soft px-3 py-1.5 text-xs font-bold text-success">
+                  <FileText className="size-3.5 shrink-0" aria-hidden />
+                  <span className="min-w-0 break-all">
                     {uploadedProvider === 'r2' ? 'Cloudflare R2 · ' : 'Demo (Tarayıcı) · '}
                     {uploadedName} ({fileSize})
                   </span>
@@ -538,7 +538,7 @@ export function ResourceManager({
                   </button>
                 </span>
               ) : (
-                <span className="text-xs text-muted">
+                <span className="min-w-0 text-xs break-words text-muted">
                   {r2Enabled
                     ? `Cloudflare R2 (${uploadApiUrl}) sunucusuna en fazla 25 MB (PDF, PPTX, DOCX, ZIP, görsel) yüklenir.`
                     : 'Demo Modu aktif (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY tanımlı değil) — en fazla 1.5 MB tarayıcıda (localStorage) saklanır; büyük dosyalar için Harici Link kullanabilirsiniz.'}
@@ -578,7 +578,7 @@ export function ResourceManager({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-end justify-between gap-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between sm:gap-4">
           <div className="w-full sm:max-w-md">
             <label htmlFor="res-tags" className="label">
               Etiketler (virgülle ayırın)
@@ -592,7 +592,14 @@ export function ResourceManager({
             />
           </div>
 
-          <Button type="submit" variant="sun" loading={busy} disabled={uploading} icon={<Plus className="size-4" aria-hidden />}>
+          <Button
+            type="submit"
+            variant="sun"
+            loading={busy}
+            disabled={uploading}
+            icon={<Plus className="size-4" aria-hidden />}
+            className="w-full sm:w-auto"
+          >
             İçeriği Yayınla
           </Button>
         </div>
@@ -612,11 +619,11 @@ export function ResourceManager({
 
       {/* Kayıtlı Materyaller Listesi */}
       <div className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h3 className="text-lg font-extrabold text-ink">
+        <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+          <h3 className="text-base font-extrabold text-ink sm:text-lg">
             Yayınlanan Dokümanlar ve Dersler ({visibleResources.length + visibleLessons.length})
           </h3>
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] sm:flex-wrap sm:overflow-visible sm:pb-0 [&::-webkit-scrollbar]:hidden">
             <Chip active={listFilter === 'all'} onClick={() => setListFilter('all')}>
               Tümü
             </Chip>
@@ -652,7 +659,7 @@ export function ResourceManager({
           ) : (
             <>
               {visibleResources.map((r) => (
-                <div key={r.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 transition hover:bg-paper/60">
+                <div key={r.id} className="flex flex-col gap-3 px-4 py-4 transition hover:bg-paper/60 sm:flex-row sm:items-center sm:justify-between sm:px-5">
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <Badge tone="brand">{resourceModuleLabels[r.module]}</Badge>
@@ -660,12 +667,12 @@ export function ResourceManager({
                       <Badge tone="neutral">{r.grade}</Badge>
                       {r.file_url && <Badge tone="success">Dosya Ekli</Badge>}
                     </div>
-                    <p className="mt-1.5 truncate font-semibold text-ink">{r.title}</p>
-                    <p className="text-xs text-muted">
+                    <p className="mt-1.5 line-clamp-2 font-semibold break-words text-ink sm:truncate">{r.title}</p>
+                    <p className="text-xs break-words text-muted">
                       {r.category?.name ?? 'Genel'} · {r.unit} · {r.file_size} · {formatDate(r.published_at)}
                     </p>
                   </div>
-                  <div className="flex shrink-0 items-center gap-2">
+                  <div className="flex shrink-0 items-center gap-2 self-end sm:self-auto">
                     <Link
                       to={`/${r.module}`}
                       className="inline-flex h-8 items-center gap-1 rounded-lg border border-line-strong bg-card px-2.5 text-xs font-bold text-ink hover:border-ink dark:hover:border-sun/60"
@@ -687,20 +694,20 @@ export function ResourceManager({
               ))}
 
               {visibleLessons.map((c) => (
-                <div key={c.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 transition hover:bg-paper/60">
+                <div key={c.id} className="flex flex-col gap-3 px-4 py-4 transition hover:bg-paper/60 sm:flex-row sm:items-center sm:justify-between sm:px-5">
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <Badge tone="sun">{contentTypeLabels[c.type]}</Badge>
                       {c.grade && <Badge tone="neutral">{c.grade}</Badge>}
                     </div>
-                    <Link to={`/dersler/${c.slug}`} className="mt-1.5 block truncate font-semibold text-ink hover:text-brand">
+                    <Link to={`/dersler/${c.slug}`} className="mt-1.5 block line-clamp-2 font-semibold break-words text-ink hover:text-brand sm:truncate">
                       {c.title}
                     </Link>
-                    <p className="text-xs text-muted">
+                    <p className="text-xs break-words text-muted">
                       {c.category?.name ?? 'Genel'} · {c.author?.full_name ?? '—'} · {formatDate(c.created_at)}
                     </p>
                   </div>
-                  <div className="flex shrink-0 items-center gap-2">
+                  <div className="flex shrink-0 items-center gap-2 self-end sm:self-auto">
                     <Link
                       to={`/dersler/${c.slug}`}
                       className="inline-flex h-8 items-center gap-1 rounded-lg border border-line-strong bg-card px-2.5 text-xs font-bold text-ink hover:border-ink dark:hover:border-sun/60"

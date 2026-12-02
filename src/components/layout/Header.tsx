@@ -37,9 +37,9 @@ export function Header() {
   useLockBody(mobileOpen)
 
   return (
-    <header className="sticky top-0 z-40 border-b border-line bg-paper/92 backdrop-blur-md supports-[backdrop-filter]:bg-paper/82 dark:bg-[#12204a]/92 dark:supports-[backdrop-filter]:bg-[#12204a]/84">
+    <header className="relative border-b border-line bg-paper/92 backdrop-blur-md supports-[backdrop-filter]:bg-paper/82 dark:bg-[#12204a]/92 dark:supports-[backdrop-filter]:bg-[#12204a]/84">
       {/* Üst Satır: Logo, Genel Menü, Arama, Tema, Hesap */}
-      <div className="container-page flex h-16 items-center gap-3 lg:gap-4">
+      <div className="relative z-40 container-page flex h-16 items-center gap-3 lg:gap-4">
         <Logo className="shrink-0" />
 
         <nav aria-label="Genel menü" className="hidden items-center gap-0.5 lg:flex">
@@ -78,7 +78,7 @@ export function Header() {
       </div>
 
       {/* Alt Satır: 8 Ana Eğitim Modülü Hızlı Erişim Menüsü */}
-      <div className="border-t border-line/70 bg-paper-deep/65 dark:bg-[#0d1838]/90">
+      <div className="relative z-40 border-t border-line/70 bg-paper-deep/65 dark:bg-[#0d1838]/90">
         <nav
           aria-label="Eğitim modülleri"
           className="container-page flex items-center gap-1 overflow-x-auto py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
@@ -191,8 +191,8 @@ function MobileMenu({ onClose }: { onClose: () => void }) {
 
   return (
     <>
-      <div className="fixed inset-0 top-[108px] z-30 animate-fade-in bg-[#091129]/40 dark:bg-[#050a1a]/70 lg:hidden" onClick={onClose} aria-hidden />
-      <div id="mobile-menu" className="absolute inset-x-0 top-full z-40 max-h-[calc(100dvh-7rem)] animate-pop-in overflow-y-auto border-b border-line bg-paper shadow-[var(--shadow-pop)] lg:hidden">
+      <div className="fixed inset-0 z-30 animate-fade-in bg-[#091129]/40 dark:bg-[#050a1a]/70 lg:hidden" onClick={onClose} aria-hidden />
+      <div id="mobile-menu" className="absolute inset-x-0 top-full z-40 max-h-[calc(100dvh-7.5rem)] animate-pop-in overflow-y-auto border-b border-line bg-paper shadow-[var(--shadow-pop)] lg:hidden">
         <div className="container-page py-5">
           <SearchBar id="mobile-search" className="md:hidden" onSubmitted={onClose} />
 

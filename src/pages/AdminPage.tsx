@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useId, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import {
   AlertTriangle,
@@ -6,8 +6,10 @@ import {
   BookMarked,
   BookOpen,
   Check,
+  ChevronDown,
   ClipboardCheck,
   Compass,
+  Flag,
   Gamepad2,
   GraduationCap,
   Mail,
@@ -19,7 +21,7 @@ import {
   X,
 } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
-import { useAsync, useLockBody, usePageMeta } from '../hooks'
+import { useAsync, useDismiss, useLockBody, usePageMeta } from '../hooks'
 import {
   adminBanUser,
   adminDeleteUser,
@@ -30,6 +32,7 @@ import {
   getCategories,
   getContactMessages,
   getPendingForumDeletions,
+  getReports,
   getTeacherRequests,
   purgeForumItem,
   restoreForumItem,
@@ -37,13 +40,13 @@ import {
   setUserRole,
 } from '../services/api'
 import { cn, formatDate, formatDateTime, formatRemainingBanTime, isBanActive, roleLabels } from '../lib/utils'
-import type { AuthorSummary, PendingForumItem, Profile, Role } from '../types'
+import type { AuthorSummary, ContentReport, PendingForumItem, Profile, Role } from '../types'
 import { ResourceManager } from '../components/admin/ResourceManager'
 import { ActivityManager } from '../components/admin/ActivityManager'
 import { QuizManager } from '../components/admin/QuizManager'
 import { BookManager } from '../components/admin/BookManager'
 import { ContentGuide } from '../components/admin/ContentGuide'
-import { Avatar, Badge, Chip, PageHeader, RoleBadge } from '../components/ui/Display'
+import { Avatar, Badge, PageHeader, RoleBadge } from '../components/ui/Display'
 import { Button } from '../components/ui/Button'
 import { Alert, EmptyState, ErrorState, RowSkeleton, Skeleton } from '../components/ui/Feedback'
 
@@ -53,10 +56,11 @@ type AdminTab =
   | 'quizzes'
   | 'books'
   | 'guide'
-  | 'messages'
   | 'users'
+  | 'reports'
   | 'teacher-requests'
   | 'forum-moderation'
+  | 'messages'
 
 const VALID_TABS: AdminTab[] = [
   'resources',
@@ -64,14 +68,25 @@ const VALID_TABS: AdminTab[] = [
   'quizzes',
   'books',
   'guide',
-  'messages',
   'users',
+  'reports',
   'teacher-requests',
   'forum-moderation',
+  'messages',
 ]
 
-/** Yalnızca `admin` rolünün görebileceği sekmeler */
-const ADMIN_ONLY_TABS: AdminTab[] = ['messages', 'users', 'teacher-requests', 'forum-moderation']
+/** Yalnızca `admin` rolünün görebileceği bölümler */
+const ADMIN_ONLY_TABS: AdminTab[] = ['users', 'reports', 'teacher-requests', 'forum-moderation', 'messages']
+
+type AdminSectionMeta = {
+  id: AdminTab
+  label: string
+  subtitle: string
+  group: 'content' | 'moderation'
+  icon: ReactNode
+  badgeCount?: number
+  badgeHighlight?: boolean
+}
 
 export function AdminPage() {
   usePageMeta('Yönetim Paneli', 'Bi Ders! içerik ekleme, test oluşturma, oyun-etkinlik ve kitap mağazası yönetimi.')
@@ -99,6 +114,10 @@ export function AdminPage() {
   const teacherRequests = useAsync(() => (isAdmin ? getTeacherRequests() : Promise.resolve([])), [isAdmin])
   const pendingForum = useAsync(
     () => (isAdmin ? getPendingForumDeletions() : Promise.resolve<PendingForumItem[]>([])),
+    [isAdmin],
+  )
+  const reports = useAsync(
+    () => (isAdmin ? getReports() : Promise.resolve<ContentReport[]>([])),
     [isAdmin],
   )
 
@@ -254,8 +273,101 @@ export function AdminPage() {
     }
   }
 
+  const openReportCount =
+    reports.data?.filter((r) => r.status === 'open').length ?? stats.data?.openReports ?? 0
+
+  const sections: AdminSectionMeta[] = [
+    {
+      id: 'resources',
+      label: 'İçerik Ekleme (Doküman & Dersler)',
+      subtitle: 'Ders notu, sunu, yazılı, sınav ve konu anlatımı',
+      group: 'content',
+      icon: <BookOpen className="size-4" aria-hidden />,
+      badgeCount: stats.data?.contents,
+    },
+    {
+      id: 'activities',
+      label: 'Oyun & Etkinlikler',
+      subtitle: 'Güvenli iframe oyun ve simülasyonlar',
+      group: 'content',
+      icon: <Gamepad2 className="size-4" aria-hidden />,
+      badgeCount: stats.data?.activities,
+    },
+    {
+      id: 'quizzes',
+      label: 'Online Testler',
+      subtitle: 'Çoktan seçmeli süreli test motoru',
+      group: 'content',
+      icon: <ClipboardCheck className="size-4" aria-hidden />,
+      badgeCount: stats.data?.quizzes,
+    },
+    {
+      id: 'books',
+      label: 'Kitap Mağazası',
+      subtitle: 'Kaynak kitaplar, kapak ve örnek PDF yönetimi',
+      group: 'content',
+      icon: <BookMarked className="size-4" aria-hidden />,
+      badgeCount: stats.data?.books,
+    },
+    {
+      id: 'guide',
+      label: 'İçerik Ekleme Rehberi',
+      subtitle: 'Adım adım materyal yayınlama kılavuzu',
+      group: 'content',
+      icon: <Compass className="size-4" aria-hidden />,
+    },
+    ...(isAdmin
+      ? ([
+          {
+            id: 'users',
+            label: 'Kullanıcılar',
+            subtitle: 'Üye rolleri, kısıtlama (ban) ve hesap yönetimi',
+            group: 'moderation',
+            icon: <Users className="size-4" aria-hidden />,
+            badgeCount: users.data?.length ?? stats.data?.users,
+          },
+          {
+            id: 'reports',
+            label: 'Raporlar',
+            subtitle: 'Üyelerden gelen forum gönderi ve yorum şikayetleri',
+            group: 'moderation',
+            icon: <Flag className="size-4" aria-hidden />,
+            badgeCount: openReportCount,
+            badgeHighlight: openReportCount > 0,
+          },
+          {
+            id: 'teacher-requests',
+            label: 'Öğretmen Talepleri',
+            subtitle: 'Onay bekleyen öğretmenlik başvuruları',
+            group: 'moderation',
+            icon: <GraduationCap className="size-4" aria-hidden />,
+            badgeCount: teacherRequests.data?.length ?? 0,
+            badgeHighlight: (teacherRequests.data?.length ?? 0) > 0,
+          },
+          {
+            id: 'forum-moderation',
+            label: 'Bekleyen Forum Silmeleri',
+            subtitle: 'Öğretmenlerin sildiği konu ve yorum onayları',
+            group: 'moderation',
+            icon: <ShieldAlert className="size-4" aria-hidden />,
+            badgeCount: pendingForum.data?.length ?? 0,
+            badgeHighlight: (pendingForum.data?.length ?? 0) > 0,
+          },
+          {
+            id: 'messages',
+            label: 'İletişim Mesajları',
+            subtitle: 'İletişim formundan gelen mesajlar',
+            group: 'moderation',
+            icon: <Mail className="size-4" aria-hidden />,
+            badgeCount: messages.data?.length ?? stats.data?.newMessages ?? 0,
+            badgeHighlight: (stats.data?.newMessages ?? 0) > 0,
+          },
+        ] satisfies AdminSectionMeta[])
+      : []),
+  ]
+
   return (
-    <div>
+    <div className="overflow-x-clip">
       <PageHeader
         eyebrow={
           isDemo
@@ -265,7 +377,7 @@ export function AdminPage() {
         title="İçerik, modül ve mağaza yönetimi"
         description={
           isAdmin
-            ? 'Ders notları, sunular, yazılılar, evraklar, iframe oyun/etkinlikler, online testler ve kitap mağazasını tek yerden yönet. Eklediğin her içerik ilgili modül sayfasında anında yayınlanır.'
+            ? 'Ders notları, sunular, yazılılar, evraklar, iframe oyun/etkinlikler, online testler, kitap mağazası ve üye moderasyonunu tek yerden yönet.'
             : 'Öğretmen hesabınla ders notları, sunular, etkinlikler, online testler ve kitap kayıtları oluşturabilirsin.'
         }
         actions={
@@ -282,7 +394,7 @@ export function AdminPage() {
           ) : undefined
         }
       >
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3 lg:grid-cols-6">
           {stats.loading ? (
             Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-20 rounded-2xl" />)
           ) : stats.data ? (
@@ -292,53 +404,32 @@ export function AdminPage() {
               <StatTile icon={<ClipboardCheck className="size-4" />} label="Online Test" value={stats.data.quizzes} />
               <StatTile icon={<BookMarked className="size-4" />} label="Kitaplar" value={stats.data.books} />
               <StatTile icon={<Users className="size-4" />} label="Üyeler" value={stats.data.users} />
-              <StatTile
-                icon={<Mail className="size-4" />}
-                label="Yeni Mesaj"
-                value={stats.data.newMessages}
-                highlight={stats.data.newMessages > 0}
-              />
+              {isAdmin && openReportCount > 0 ? (
+                <StatTile
+                  icon={<Flag className="size-4" />}
+                  label="Açık Rapor"
+                  value={openReportCount}
+                  highlight
+                />
+              ) : (
+                <StatTile
+                  icon={<Mail className="size-4" />}
+                  label="Yeni Mesaj"
+                  value={stats.data.newMessages}
+                  highlight={stats.data.newMessages > 0}
+                />
+              )}
             </>
           ) : null}
         </div>
 
-        <div className="mt-6 flex flex-wrap gap-2" role="tablist" aria-label="Yönetim paneli sekmeleri">
-          <Chip active={tab === 'resources'} onClick={() => setTab('resources')}>
-            <BookOpen className="size-3.5" aria-hidden /> Doküman &amp; Dersler
-          </Chip>
-          <Chip active={tab === 'activities'} onClick={() => setTab('activities')}>
-            <Gamepad2 className="size-3.5" aria-hidden /> Oyun &amp; Etkinlikler
-          </Chip>
-          <Chip active={tab === 'quizzes'} onClick={() => setTab('quizzes')}>
-            <ClipboardCheck className="size-3.5" aria-hidden /> Online Testler
-          </Chip>
-          <Chip active={tab === 'books'} onClick={() => setTab('books')}>
-            <BookMarked className="size-3.5" aria-hidden /> Kitap Mağazası
-          </Chip>
-          <Chip active={tab === 'guide'} onClick={() => setTab('guide')}>
-            <Compass className="size-3.5" aria-hidden /> İçerik Ekleme Rehberi
-          </Chip>
-          {isAdmin && (
-            <>
-              <Chip active={tab === 'messages'} onClick={() => setTab('messages')}>
-                <Mail className="size-3.5" aria-hidden /> Mesajlar ({messages.data?.length ?? 0})
-              </Chip>
-              <Chip active={tab === 'users'} onClick={() => setTab('users')}>
-                <Users className="size-3.5" aria-hidden /> Kullanıcılar ({users.data?.length ?? 0})
-              </Chip>
-              <Chip active={tab === 'teacher-requests'} onClick={() => setTab('teacher-requests')}>
-                <GraduationCap className="size-3.5" aria-hidden /> Öğretmen Talepleri ({teacherRequests.data?.length ?? 0})
-              </Chip>
-              <Chip active={tab === 'forum-moderation'} onClick={() => setTab('forum-moderation')}>
-                <ShieldAlert className="size-3.5" aria-hidden /> Silinmesi Beklenen Forum İçerikleri (
-                {pendingForum.data?.length ?? 0})
-              </Chip>
-            </>
-          )}
+        {/* Kalabalık sekme çubuğu yerine butona yapışık (anchored) bölüm geçiş menüsü */}
+        <div className="mt-5 sm:mt-6">
+          <AdminSectionPopover sections={sections} value={tab} onChange={setTab} />
         </div>
       </PageHeader>
 
-      <section className="container-page py-10">
+      <section className="container-page py-8 sm:py-10">
         {feedback && (
           <Alert tone={feedback.startsWith('Hata:') ? 'error' : 'success'} className="mb-6">
             {feedback}
@@ -389,25 +480,25 @@ export function AdminPage() {
                 <RowSkeleton />
               </>
             ) : messages.error ? (
-              <div className="p-5">
+              <div className="p-4 sm:p-5">
                 <ErrorState message={messages.error} onRetry={messages.reload} />
               </div>
             ) : !messages.data?.length ? (
-              <div className="p-6">
+              <div className="p-5 sm:p-6">
                 <EmptyState icon={<Mail className="size-6" />} title="Gelen mesaj yok" />
               </div>
             ) : (
               messages.data.map((m) => (
-                <div key={m.id} className="px-5 py-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="font-semibold text-ink">
-                      {m.name} <span className="font-normal text-muted">({m.email})</span>
+                <div key={m.id} className="px-4 py-4 sm:px-5">
+                  <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+                    <p className="min-w-0 font-semibold break-words text-ink">
+                      {m.name} <span className="font-normal break-all text-muted">({m.email})</span>
                     </p>
                     <div className="flex flex-wrap items-center gap-2">
                       <Badge tone={m.status === 'new' ? 'sun' : 'neutral'}>{m.status === 'new' ? 'Yeni' : 'Okundu'}</Badge>
                       <span className="text-xs text-muted">{formatDate(m.created_at)}</span>
                       {confirmMessageId === m.id ? (
-                        <span className="inline-flex items-center gap-1.5 rounded-xl border border-danger/40 bg-danger-soft px-2.5 py-1">
+                        <span className="flex flex-wrap items-center gap-1.5 rounded-xl border border-danger/40 bg-danger-soft px-2.5 py-1.5">
                           <span className="text-xs font-bold text-danger">Emin misiniz?</span>
                           <Button
                             size="sm"
@@ -440,8 +531,44 @@ export function AdminPage() {
                       )}
                     </div>
                   </div>
-                  {m.subject && <p className="mt-1 text-sm font-semibold text-ink-soft">{m.subject}</p>}
-                  <p className="mt-1 text-sm text-muted">{m.message}</p>
+                  {m.subject && <p className="mt-1.5 text-sm font-semibold break-words text-ink-soft">{m.subject}</p>}
+                  <p className="mt-1 text-sm break-words whitespace-pre-line text-muted">{m.message}</p>
+                </div>
+              ))
+            )}
+          </div>
+        )}
+
+        {tab === 'reports' && isAdmin && (
+          <div className="card divide-y divide-line overflow-hidden">
+            {reports.loading ? (
+              <>
+                <RowSkeleton />
+                <RowSkeleton />
+              </>
+            ) : reports.error ? (
+              <div className="p-4 sm:p-5">
+                <ErrorState message={reports.error} onRetry={reports.reload} />
+              </div>
+            ) : !reports.data?.length ? (
+              <div className="p-5 sm:p-6">
+                <EmptyState
+                  icon={<Flag className="size-6" />}
+                  title="Bekleyen şikayet veya rapor yok"
+                  description="Forum gönderi ve yorumlarından bildirilen içerikler burada listelenir."
+                />
+              </div>
+            ) : (
+              reports.data.map((rep) => (
+                <div key={rep.id} className="px-4 py-4 sm:px-5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge tone={rep.status === 'open' ? 'danger' : rep.status === 'resolved' ? 'success' : 'neutral'}>
+                      {rep.status === 'open' ? 'Açık' : rep.status === 'resolved' ? 'Çözüldü' : 'Reddedildi'}
+                    </Badge>
+                    <Badge tone="neutral">{rep.target_type === 'forum_post' ? 'Forum Konusu' : 'Forum Yorumu'}</Badge>
+                    <span className="text-xs text-muted">{formatDateTime(rep.created_at)}</span>
+                  </div>
+                  <p className="mt-2 text-sm font-semibold break-words text-ink">{rep.reason}</p>
                 </div>
               ))
             )}
@@ -456,11 +583,11 @@ export function AdminPage() {
                 <RowSkeleton />
               </>
             ) : users.error ? (
-              <div className="p-5">
+              <div className="p-4 sm:p-5">
                 <ErrorState message={users.error} onRetry={users.reload} />
               </div>
             ) : !users.data?.length ? (
-              <div className="p-6">
+              <div className="p-5 sm:p-6">
                 <EmptyState icon={<Users className="size-6" />} title="Kayıtlı kullanıcı bulunamadı" />
               </div>
             ) : (
@@ -469,7 +596,7 @@ export function AdminPage() {
                 const activelyBanned = isBanActive(u)
                 const unbanBusy = busyKey === `unban:${u.id}`
                 return (
-                  <div key={u.id} className="flex flex-col gap-4 px-5 py-4 lg:flex-row lg:items-center lg:justify-between">
+                  <div key={u.id} className="flex flex-col gap-3.5 px-4 py-4 sm:px-5 lg:flex-row lg:items-center lg:justify-between">
                     <div className="flex min-w-0 items-start gap-3">
                       <Link
                         to={`/profil/${u.id}`}
@@ -479,10 +606,10 @@ export function AdminPage() {
                         <Avatar name={u.full_name} src={u.avatar_url} size="md" />
                       </Link>
                       <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                           <Link
                             to={`/profil/${u.id}`}
-                            className="font-semibold text-ink hover:text-brand hover:underline"
+                            className="font-semibold break-words text-ink hover:text-brand hover:underline"
                           >
                             {u.full_name ?? 'İsimsiz üye'}
                           </Link>
@@ -501,18 +628,18 @@ export function AdminPage() {
                         </div>
 
                         <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted">
-                          <span className="inline-flex items-center gap-1 font-medium text-ink-soft">
-                            <Mail className="size-3.5 text-muted" aria-hidden />
-                            {u.email ?? 'E-posta bilgisi yok'}
+                          <span className="inline-flex min-w-0 items-center gap-1 font-medium break-all text-ink-soft">
+                            <Mail className="size-3.5 shrink-0 text-muted" aria-hidden />
+                            <span className="min-w-0 break-all">{u.email ?? 'E-posta bilgisi yok'}</span>
                           </span>
-                          {u.username && <span>· @{u.username}</span>}
-                          {u.school && <span>· {u.school}</span>}
+                          {u.username && <span className="break-all">· @{u.username}</span>}
+                          {u.school && <span className="break-words">· {u.school}</span>}
                           {u.grade && <span>· {u.grade}</span>}
                           <span>· Kayıt: {formatDate(u.created_at)}</span>
                         </p>
 
                         {activelyBanned && (
-                          <p className="mt-1.5 rounded-lg border border-danger/30 bg-danger-soft/60 px-2.5 py-1 text-xs text-danger dark:border-red-500/40 dark:bg-red-950/40 dark:text-red-300">
+                          <p className="mt-1.5 rounded-lg border border-danger/30 bg-danger-soft/60 px-2.5 py-1 text-xs break-words text-danger dark:border-red-500/40 dark:bg-red-950/40 dark:text-red-300">
                             <strong>Kısıtlama sebebi:</strong> {u.ban_reason?.trim() || 'Belirtilmedi'}
                             {u.banned_until ? ` · Bitiş: ${formatDateTime(u.banned_until)}` : ' · Süresiz'}
                           </p>
@@ -520,7 +647,7 @@ export function AdminPage() {
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2 lg:shrink-0 lg:justify-end">
+                    <div className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center lg:shrink-0 lg:justify-end">
                       <label className="sr-only" htmlFor={`role-${u.id}`}>
                         Rol seç
                       </label>
@@ -529,7 +656,7 @@ export function AdminPage() {
                         value={u.role}
                         disabled={isSelf}
                         onChange={(e) => void handleRoleChange(u.id, e.target.value as Role)}
-                        className="h-9 rounded-xl border border-line-strong bg-card px-2.5 text-xs font-semibold text-ink disabled:opacity-50 dark:bg-[#0d1838]"
+                        className="h-9 w-full rounded-xl border border-line-strong bg-card px-2.5 text-xs font-semibold text-ink disabled:opacity-50 sm:w-auto dark:bg-[#0d1838]"
                       >
                         <option value="student">Öğrenci</option>
                         <option value="teacher">Öğretmen</option>
@@ -537,7 +664,7 @@ export function AdminPage() {
                       </select>
 
                       {!isSelf && (
-                        <>
+                        <div className="flex flex-wrap items-center gap-2">
                           {activelyBanned ? (
                             <>
                               <Button
@@ -546,6 +673,7 @@ export function AdminPage() {
                                 loading={unbanBusy}
                                 onClick={() => void handleUnbanUser(u)}
                                 icon={<ShieldCheck className="size-3.5" aria-hidden />}
+                                className="flex-1 sm:flex-initial"
                               >
                                 Kısıtlamayı Kaldır
                               </Button>
@@ -555,8 +683,9 @@ export function AdminPage() {
                                 disabled={unbanBusy}
                                 onClick={() => setBanTarget(u)}
                                 icon={<Ban className="size-3.5" aria-hidden />}
+                                className="flex-1 sm:flex-initial"
                               >
-                                Kısıtla (Banla)
+                                Süreyi Güncelle
                               </Button>
                             </>
                           ) : (
@@ -565,6 +694,7 @@ export function AdminPage() {
                               variant="secondary"
                               onClick={() => setBanTarget(u)}
                               icon={<Ban className="size-3.5 text-danger" aria-hidden />}
+                              className="flex-1 sm:flex-initial"
                             >
                               Kısıtla (Banla)
                             </Button>
@@ -576,10 +706,11 @@ export function AdminPage() {
                             disabled={unbanBusy}
                             onClick={() => setDeleteTarget(u)}
                             icon={<Trash2 className="size-3.5" aria-hidden />}
+                            className="flex-1 sm:flex-initial"
                           >
                             Hesabı Sil
                           </Button>
-                        </>
+                        </div>
                       )}
                     </div>
                   </div>
@@ -597,11 +728,11 @@ export function AdminPage() {
                 <RowSkeleton />
               </>
             ) : teacherRequests.error ? (
-              <div className="p-5">
+              <div className="p-4 sm:p-5">
                 <ErrorState message={teacherRequests.error} onRetry={teacherRequests.reload} />
               </div>
             ) : !teacherRequests.data?.length ? (
-              <div className="p-6">
+              <div className="p-5 sm:p-6">
                 <EmptyState
                   icon={<GraduationCap className="size-6" />}
                   title="Bekleyen öğretmen talebi yok"
@@ -612,8 +743,8 @@ export function AdminPage() {
               teacherRequests.data.map((u) => {
                 const busy = busyKey === `teacher:${u.id}`
                 return (
-                  <div key={u.id} className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
-                    <div className="flex items-center gap-3">
+                  <div key={u.id} className="flex flex-col gap-3.5 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+                    <div className="flex min-w-0 items-start gap-3">
                       <Link
                         to={`/profil/${u.id}`}
                         aria-label={`${u.full_name ?? 'İsimsiz üye'} profiline git`}
@@ -621,34 +752,35 @@ export function AdminPage() {
                       >
                         <Avatar name={u.full_name} src={u.avatar_url} size="sm" />
                       </Link>
-                      <div>
+                      <div className="min-w-0 flex-1">
                         <Link
                           to={`/profil/${u.id}`}
-                          className="font-semibold text-ink hover:text-brand hover:underline"
+                          className="font-semibold break-words text-ink hover:text-brand hover:underline"
                         >
                           {u.full_name ?? 'İsimsiz üye'}
                         </Link>
-                        <dl className="mt-0.5 grid gap-x-4 text-xs text-muted sm:grid-cols-[auto_auto]">
-                          <div>
+                        <dl className="mt-0.5 grid gap-x-4 gap-y-0.5 text-xs text-muted sm:grid-cols-[auto_auto]">
+                          <div className="min-w-0 break-words">
                             <dt className="inline font-semibold text-ink-soft">Okul: </dt>
                             <dd className="inline">{u.school || 'Belirtilmemiş'}</dd>
                           </div>
-                          <div>
+                          <div className="min-w-0 break-words">
                             <dt className="inline font-semibold text-ink-soft">Branş: </dt>
                             <dd className="inline">{u.grade || 'Belirtilmemiş'}</dd>
                           </div>
                         </dl>
-                        <p className="mt-0.5 text-[11px] text-muted">
+                        <p className="mt-0.5 text-[11px] break-words text-muted">
                           {u.username ? `@${u.username} · ` : ''}Kayıt: {formatDate(u.created_at)}
                         </p>
                       </div>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex w-full items-center gap-2 sm:w-auto sm:shrink-0">
                       <Button
                         size="sm"
                         loading={busy}
                         onClick={() => void handleTeacherReview(u.id, true)}
                         icon={<Check className="size-3.5" />}
+                        className="flex-1 sm:flex-initial"
                       >
                         Onayla
                       </Button>
@@ -658,6 +790,7 @@ export function AdminPage() {
                         disabled={busy}
                         onClick={() => void handleTeacherReview(u.id, false)}
                         icon={<X className="size-3.5" />}
+                        className="flex-1 sm:flex-initial"
                       >
                         Reddet
                       </Button>
@@ -682,11 +815,11 @@ export function AdminPage() {
                   <RowSkeleton />
                 </>
               ) : pendingForum.error ? (
-                <div className="p-5">
+                <div className="p-4 sm:p-5">
                   <ErrorState message={pendingForum.error} onRetry={pendingForum.reload} />
                 </div>
               ) : !pendingForum.data?.length ? (
-                <div className="p-6">
+                <div className="p-5 sm:p-6">
                   <EmptyState icon={<ShieldAlert className="size-6" />} title="Silinmesi beklenen forum içeriği yok" />
                 </div>
               ) : (
@@ -694,8 +827,8 @@ export function AdminPage() {
                   const key = `${item.type}:${item.id}`
                   const anyBusy = busyKey === `restore:${key}` || busyKey === `purge:${key}`
                   return (
-                    <div key={key} className="px-5 py-4">
-                      <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div key={key} className="px-4 py-4 sm:px-5">
+                      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-2">
                             <Badge tone={item.type === 'topic' ? 'sun' : 'neutral'}>
@@ -703,13 +836,13 @@ export function AdminPage() {
                             </Badge>
                             <Link
                               to={`/forum/${item.topic_id}`}
-                              className="truncate font-semibold text-ink hover:underline"
+                              className="min-w-0 font-semibold break-words text-ink hover:underline"
                             >
                               {item.type === 'reply' ? `↳ ${item.title}` : item.title}
                             </Link>
                           </div>
-                          <p className="mt-1 line-clamp-3 text-sm whitespace-pre-line text-muted">{item.body}</p>
-                          <p className="mt-2 text-xs text-muted">
+                          <p className="mt-1 line-clamp-3 text-sm break-words whitespace-pre-line text-muted">{item.body}</p>
+                          <p className="mt-2 text-xs break-words text-muted">
                             Yazan: <span className="font-semibold text-ink-soft">{item.author?.full_name ?? 'Üye'}</span>
                             {' · '}Silme talebi:{' '}
                             <span className="font-semibold text-ink-soft">{item.requested_by?.full_name ?? 'Öğretmen'}</span>
@@ -717,7 +850,7 @@ export function AdminPage() {
                             {formatDate(item.deletion_requested_at)}
                           </p>
                         </div>
-                        <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
                           <Button
                             size="sm"
                             variant="secondary"
@@ -729,7 +862,7 @@ export function AdminPage() {
                             Geri Yükle
                           </Button>
                           {confirmPurgeKey === key ? (
-                            <span className="inline-flex items-center gap-1.5 rounded-xl border border-danger/40 bg-danger-soft px-2.5 py-1">
+                            <span className="flex flex-wrap items-center gap-1.5 rounded-xl border border-danger/40 bg-danger-soft px-2.5 py-1.5">
                               <span className="text-xs font-bold text-danger">
                                 {item.type === 'topic' ? 'Konu ve tüm yorumları silinecek. Emin misiniz?' : 'Emin misiniz?'}
                               </span>
@@ -798,6 +931,194 @@ export function AdminPage() {
   )
 }
 
+function AdminSectionPopover({
+  sections,
+  value,
+  onChange,
+}: {
+  sections: AdminSectionMeta[]
+  value: AdminTab
+  onChange: (next: AdminTab) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const menuId = useId()
+  const close = useCallback(() => setOpen(false), [])
+  const containerRef = useDismiss<HTMLDivElement>(open, close)
+
+  const active = sections.find((s) => s.id === value) ?? sections[0]!
+  const contentGroup = sections.filter((s) => s.group === 'content')
+  const moderationGroup = sections.filter((s) => s.group === 'moderation')
+  const totalAlertCount = moderationGroup.reduce(
+    (sum, s) => sum + (s.badgeHighlight && s.badgeCount ? s.badgeCount : 0),
+    0,
+  )
+
+  const handleSelect = (id: AdminTab) => {
+    onChange(id)
+    setOpen(false)
+  }
+
+  return (
+    <div ref={containerRef} className="relative inline-block w-full sm:w-auto sm:max-w-full">
+      <button
+        type="button"
+        onClick={() => setOpen((prev) => !prev)}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
+        className={cn(
+          'flex min-h-12 w-full items-center justify-between gap-3 rounded-2xl border px-3.5 py-2.5 text-left transition select-none sm:min-w-[340px] sm:px-4',
+          open
+            ? 'border-brand bg-card shadow-[0_0_0_4px_rgb(47_85_212/0.15)] dark:border-sun dark:bg-[#192b5e] dark:shadow-[0_0_0_4px_rgb(245_184_46/0.2)]'
+            : 'border-line-strong bg-card hover:border-ink dark:bg-[#0d1838] dark:hover:border-sun/65 dark:hover:bg-[#192b5e]',
+        )}
+      >
+        <span className="flex min-w-0 items-center gap-3">
+          <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-ink text-paper dark:bg-sun dark:text-[#12204a]">
+            {active.icon}
+          </span>
+          <span className="min-w-0">
+            <span className="block text-[11px] font-extrabold tracking-wider text-muted uppercase">
+              Yönetim Bölümü
+            </span>
+            <span className="block truncate text-sm font-extrabold text-ink sm:text-[15px]">
+              {active.label}
+            </span>
+          </span>
+        </span>
+
+        <span className="flex shrink-0 items-center gap-2">
+          {active.badgeCount !== undefined && (
+            <span
+              className={cn(
+                'rounded-lg px-2 py-0.5 text-xs font-extrabold',
+                active.badgeHighlight
+                  ? 'bg-danger text-white'
+                  : 'bg-paper-deep text-ink-soft dark:bg-[#12204a] dark:text-ink',
+              )}
+            >
+              {active.badgeCount}
+            </span>
+          )}
+          {!active.badgeHighlight && totalAlertCount > 0 && (
+            <span
+              title={`${totalAlertCount} bekleyen moderasyon bildirimi`}
+              className="size-2.5 rounded-full bg-danger ring-2 ring-card"
+              aria-hidden
+            />
+          )}
+          <ChevronDown
+            className={cn('size-4 text-muted transition-transform duration-200', open && 'rotate-180')}
+            aria-hidden
+          />
+        </span>
+      </button>
+
+      {open && (
+        <div
+          id={menuId}
+          role="listbox"
+          aria-label="Yönetim paneli bölümleri"
+          className="absolute top-full left-0 z-30 mt-2 w-full max-w-[calc(100vw-2rem)] origin-top-left animate-pop-in overflow-hidden rounded-2xl border border-line-strong bg-card p-1.5 shadow-[var(--shadow-pop)] sm:w-[400px] dark:border-line-strong dark:bg-[#192b5e] dark:ring-1 dark:ring-white/10"
+        >
+          <div className="max-h-[70dvh] overflow-y-auto overscroll-contain py-0.5">
+            <p className="px-3 pt-1.5 pb-1 text-[11px] font-extrabold tracking-wider text-muted uppercase">
+              İçerik Ekleme &amp; Modüller
+            </p>
+            {contentGroup.map((item) => (
+              <SectionOptionRow
+                key={item.id}
+                item={item}
+                selected={value === item.id}
+                onSelect={() => handleSelect(item.id)}
+              />
+            ))}
+
+            {moderationGroup.length > 0 && (
+              <>
+                <div className="my-1.5 border-t border-line" role="separator" />
+                <p className="px-3 pt-1 pb-1 text-[11px] font-extrabold tracking-wider text-muted uppercase">
+                  Üye Yönetimi &amp; Moderasyon
+                </p>
+                {moderationGroup.map((item) => (
+                  <SectionOptionRow
+                    key={item.id}
+                    item={item}
+                    selected={value === item.id}
+                    onSelect={() => handleSelect(item.id)}
+                  />
+                ))}
+              </>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function SectionOptionRow({
+  item,
+  selected,
+  onSelect,
+}: {
+  item: AdminSectionMeta
+  selected: boolean
+  onSelect: () => void
+}) {
+  return (
+    <button
+      type="button"
+      role="option"
+      aria-selected={selected}
+      onClick={onSelect}
+      className={cn(
+        'flex w-full items-center justify-between gap-2.5 rounded-xl px-3 py-2.5 text-left transition',
+        selected
+          ? 'bg-brand-soft text-brand-dark dark:bg-sun/18 dark:text-sun'
+          : 'text-ink hover:bg-paper-deep dark:text-ink dark:hover:bg-[#0d1838]',
+      )}
+    >
+      <span className="flex min-w-0 items-center gap-2.5">
+        <span
+          className={cn(
+            'grid size-8 shrink-0 place-items-center rounded-lg',
+            selected
+              ? 'bg-brand text-white dark:bg-sun dark:text-[#12204a]'
+              : 'bg-paper-deep text-ink-soft dark:bg-[#12204a] dark:text-ink-soft',
+          )}
+        >
+          {item.icon}
+        </span>
+        <span className="min-w-0">
+          <span className={cn('block truncate text-sm', selected ? 'font-extrabold' : 'font-semibold')}>
+            {item.label}
+          </span>
+          <span className="block truncate text-xs text-muted">{item.subtitle}</span>
+        </span>
+      </span>
+
+      <span className="flex shrink-0 items-center gap-1.5">
+        {item.badgeCount !== undefined && (
+          <span
+            className={cn(
+              'rounded-md px-1.5 py-0.5 text-[11px] font-extrabold',
+              item.badgeHighlight
+                ? 'bg-danger text-white'
+                : selected
+                  ? 'bg-brand/15 text-brand-dark dark:bg-sun/25 dark:text-sun'
+                  : 'bg-paper-deep text-muted dark:bg-[#12204a]',
+            )}
+          >
+            {item.badgeCount}
+          </span>
+        )}
+        {selected && <Check className="size-4 shrink-0 text-brand-dark dark:text-sun" aria-hidden />}
+      </span>
+    </button>
+  )
+}
+
 const BAN_DURATION_OPTIONS: Array<{ label: string; hours: number | null }> = [
   { label: '24 Saat', hours: 24 },
   { label: '3 Gün', hours: 72 },
@@ -856,7 +1177,7 @@ function BanUserModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="ban-user-title"
-        className="relative max-h-[92dvh] w-full max-w-lg animate-pop-in overflow-y-auto rounded-t-3xl border border-danger/35 bg-paper p-6 shadow-[var(--shadow-pop)] sm:rounded-3xl sm:p-7"
+        className="relative max-h-[92dvh] w-full max-w-lg animate-pop-in overflow-x-hidden overflow-y-auto rounded-t-3xl border border-danger/35 bg-paper p-5 shadow-[var(--shadow-pop)] sm:rounded-3xl sm:p-7"
       >
         <button
           type="button"
@@ -874,13 +1195,13 @@ function BanUserModal({
           </span>
           <div className="min-w-0 pr-8">
             <p className="text-xs font-extrabold tracking-wider text-danger uppercase">Kullanıcı Kısıtlama</p>
-            <h2 id="ban-user-title" className="truncate text-xl font-extrabold text-ink">
+            <h2 id="ban-user-title" className="truncate text-lg font-extrabold text-ink sm:text-xl">
               {target.full_name ?? 'İsimsiz üye'}
             </h2>
           </div>
         </div>
 
-        <p className="mt-2 text-xs text-muted">
+        <p className="mt-2 text-xs break-words text-muted">
           {target.email ? `${target.email} · ` : ''}Kısıtlanan kullanıcı hesabına giriş yaptığında sebep ve kalan süre
           bilgisini içeren kırmızı uyarı ekranıyla bilgilendirilir.
         </p>
@@ -932,11 +1253,17 @@ function BanUserModal({
 
           {error && <Alert tone="error">{error}</Alert>}
 
-          <div className="flex flex-wrap justify-end gap-2 pt-2">
-            <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>
+          <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
+            <Button type="button" variant="ghost" disabled={busy} onClick={onClose} className="w-full sm:w-auto">
               Vazgeç
             </Button>
-            <Button type="submit" variant="danger" loading={busy} icon={<Ban className="size-4" aria-hidden />}>
+            <Button
+              type="submit"
+              variant="danger"
+              loading={busy}
+              icon={<Ban className="size-4" aria-hidden />}
+              className="w-full sm:w-auto"
+            >
               Kısıtlamayı Uygula
             </Button>
           </div>
@@ -989,17 +1316,17 @@ function DeleteUserModal({
         aria-modal="true"
         aria-labelledby="delete-user-title"
         aria-describedby="delete-user-desc"
-        className="relative w-full max-w-md animate-pop-in rounded-t-3xl border-2 border-danger/50 bg-paper p-6 shadow-[var(--shadow-pop)] sm:rounded-3xl sm:p-7"
+        className="relative max-h-[92dvh] w-full max-w-md animate-pop-in overflow-x-hidden overflow-y-auto rounded-t-3xl border-2 border-danger/50 bg-paper p-5 shadow-[var(--shadow-pop)] sm:rounded-3xl sm:p-7"
       >
         <div className="flex items-start gap-3.5">
           <span className="grid size-11 shrink-0 place-items-center rounded-2xl bg-danger text-white">
             <AlertTriangle className="size-5" aria-hidden />
           </span>
           <div className="min-w-0 flex-1">
-            <h2 id="delete-user-title" className="text-xl font-extrabold text-ink">
+            <h2 id="delete-user-title" className="text-lg font-extrabold text-ink sm:text-xl">
               Hesabı Kalıcı Olarak Sil
             </h2>
-            <p id="delete-user-desc" className="mt-2 text-sm leading-relaxed text-ink-soft">
+            <p id="delete-user-desc" className="mt-2 text-sm leading-relaxed break-words text-ink-soft">
               <strong className="text-ink">{target.full_name ?? 'İsimsiz üye'}</strong>
               {target.email ? ` (${target.email})` : ''} adlı kullanıcının hesabını ve bağlı tüm profil verilerini{' '}
               <strong className="text-danger">kalıcı olarak silmek</strong> üzeresiniz. Bu işlem geri alınamaz.
@@ -1013,8 +1340,8 @@ function DeleteUserModal({
           </Alert>
         )}
 
-        <div className="mt-6 flex flex-wrap justify-end gap-2">
-          <Button type="button" variant="secondary" disabled={busy} onClick={onClose}>
+        <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <Button type="button" variant="secondary" disabled={busy} onClick={onClose} className="w-full sm:w-auto">
             Vazgeç
           </Button>
           <Button
@@ -1023,6 +1350,7 @@ function DeleteUserModal({
             loading={busy}
             onClick={() => void handleConfirm()}
             icon={<Trash2 className="size-4" aria-hidden />}
+            className="w-full sm:w-auto"
           >
             Evet, Hesabı Sil
           </Button>
@@ -1034,14 +1362,14 @@ function DeleteUserModal({
 
 function StatTile({ icon, label, value, highlight }: { icon: React.ReactNode; label: string; value: number; highlight?: boolean }) {
   return (
-    <div className={`rounded-2xl border p-4 ${highlight ? 'border-ink bg-sun-soft dark:border-sun/60 dark:bg-[#1e3168]' : 'border-line bg-card'}`}>
-      <div className="flex items-center gap-2 text-xs font-semibold text-muted">
-        <span className="text-brand dark:text-sun" aria-hidden>
+    <div className={`min-w-0 rounded-2xl border p-3.5 sm:p-4 ${highlight ? 'border-ink bg-sun-soft dark:border-sun/60 dark:bg-[#1e3168]' : 'border-line bg-card'}`}>
+      <div className="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-muted sm:gap-2">
+        <span className="shrink-0 text-brand dark:text-sun" aria-hidden>
           {icon}
         </span>
-        {label}
+        <span className="truncate">{label}</span>
       </div>
-      <p className="mt-1 font-display text-2xl font-extrabold text-ink">{value}</p>
+      <p className="mt-1 font-display text-xl font-extrabold text-ink sm:text-2xl">{value}</p>
     </div>
   )
 }

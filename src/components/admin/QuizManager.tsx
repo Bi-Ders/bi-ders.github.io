@@ -182,7 +182,7 @@ export function QuizManager({
 
   return (
     <div className="space-y-8">
-      <form onSubmit={handleSubmit} className="card space-y-6 p-6 sm:p-7">
+      <form onSubmit={handleSubmit} className="card space-y-6 p-4 sm:p-7">
         <div>
           <p className="eyebrow">Online Test Motoru (/testler)</p>
           <h2 className="mt-1 text-xl font-extrabold text-ink">Yeni Çoktan Seçmeli Online Test Oluştur</h2>
@@ -305,7 +305,7 @@ export function QuizManager({
           </div>
 
           {questions.map((q, qIdx) => (
-            <div key={q.key} className="rounded-2xl border border-line-strong bg-paper/75 p-4 sm:p-5">
+            <div key={q.key} className="rounded-2xl border border-line-strong bg-paper/75 p-3.5 sm:p-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-2 font-display text-sm font-extrabold text-ink">
                   <span className="grid size-6 place-items-center rounded-lg bg-ink text-xs text-paper dark:bg-sun dark:text-[#12204a]">
@@ -459,17 +459,24 @@ export function QuizManager({
             </div>
           ))}
 
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <div className="flex flex-col gap-2.5 pt-1 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3">
             <Button
               variant="secondary"
               size="sm"
               onClick={addQuestion}
               icon={<Plus className="size-4" aria-hidden />}
+              className="w-full sm:w-auto"
             >
               Soru Ekle ({questions.length + 1}. Soru)
             </Button>
 
-            <Button type="submit" variant="sun" loading={busy} icon={<ClipboardCheck className="size-4" aria-hidden />}>
+            <Button
+              type="submit"
+              variant="sun"
+              loading={busy}
+              icon={<ClipboardCheck className="size-4" aria-hidden />}
+              className="w-full sm:w-auto"
+            >
               Testi Yayınla ({questions.length} Soru)
             </Button>
           </div>
@@ -490,8 +497,8 @@ export function QuizManager({
 
       {/* Kayıtlı Online Testler */}
       <div className="space-y-3">
-        <div className="flex items-center justify-between gap-3">
-          <h3 className="text-lg font-extrabold text-ink">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-base font-extrabold text-ink sm:text-lg">
             Yayınlanan Online Testler ({quizzes.data?.length ?? 0})
           </h3>
           <Link to="/testler" className="inline-flex items-center gap-1 text-xs font-bold text-brand hover:underline">
@@ -506,16 +513,16 @@ export function QuizManager({
               <RowSkeleton />
             </>
           ) : quizzes.error ? (
-            <div className="p-5">
+            <div className="p-4 sm:p-5">
               <ErrorState message={quizzes.error} onRetry={quizzes.reload} />
             </div>
           ) : !quizzes.data?.length ? (
-            <div className="p-6">
+            <div className="p-5 sm:p-6">
               <EmptyState icon={<ClipboardCheck className="size-6" />} title="Henüz online test yok" />
             </div>
           ) : (
             quizzes.data.map((qz) => (
-              <div key={qz.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 transition hover:bg-paper/60">
+              <div key={qz.id} className="flex flex-col gap-3 px-4 py-4 transition hover:bg-paper/60 sm:flex-row sm:items-center sm:justify-between sm:px-5">
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <Badge tone={qz.difficulty === 'hard' ? 'danger' : qz.difficulty === 'easy' ? 'success' : 'brand'}>
@@ -524,14 +531,14 @@ export function QuizManager({
                     {qz.grade && <Badge tone="neutral">{qz.grade}</Badge>}
                     <Badge tone="ink">{qz.question_count ?? 0} soru</Badge>
                   </div>
-                  <Link to={`/testler/${qz.id}`} className="mt-1.5 block truncate font-semibold text-ink hover:text-brand">
+                  <Link to={`/testler/${qz.id}`} className="mt-1.5 block line-clamp-2 font-semibold break-words text-ink hover:text-brand sm:truncate">
                     {qz.title}
                   </Link>
-                  <p className="text-xs text-muted">
+                  <p className="text-xs break-words text-muted">
                     {qz.category?.name ?? 'Genel'} · {qz.time_limit_minutes ?? 15} dk · {qz.author?.full_name ?? 'Bi Ders!'}
                   </p>
                 </div>
-                <div className="flex shrink-0 items-center gap-2">
+                <div className="flex shrink-0 items-center gap-2 self-end sm:self-auto">
                   <Link
                     to={`/testler/${qz.id}`}
                     className="inline-flex h-8 items-center gap-1 rounded-lg border border-line-strong bg-card px-2.5 text-xs font-bold text-ink hover:border-ink dark:hover:border-sun/60"
