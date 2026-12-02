@@ -3,7 +3,14 @@ import type { Session } from '@supabase/supabase-js'
 import { getSiteUrl, isDemoMode, supabase } from '../lib/supabase'
 import { isSafeHttpsUrl } from '../lib/utils'
 import { getDemoProfile } from '../data/mockData'
-import { fetchProfile, getDemoProfilePatch, updateProfile as apiUpdateProfile, type ProfilePatch } from '../services/api'
+import {
+  fetchProfile,
+  getDemoProfilePatch,
+  getDemoStudySeconds,
+  incrementStudySeconds,
+  updateProfile as apiUpdateProfile,
+  type ProfilePatch,
+} from '../services/api'
 import type { Profile, Role } from '../types'
 
 export type AuthMode = 'login' | 'register' | 'forgot'
@@ -95,7 +102,11 @@ export function translateAuthError(message: string): string {
 
 function loadDemoProfile(role: 'student' | 'admin'): Profile {
   const base = getDemoProfile(role)
-  return { ...base, ...getDemoProfilePatch(base.id) }
+  return {
+    ...base,
+    ...getDemoProfilePatch(base.id),
+    study_seconds: getDemoStudySeconds(base.id, base.study_seconds ?? 0),
+  }
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -160,6 +171,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       grade: metaGrade,
       role: 'student',
       requested_teacher: metaRequestedTeacher,
+      study_seconds: 0,
       created_at: session.user.created_at,
     }
     fetchProfile(userId)
@@ -368,6 +380,60 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     : session
       ? { id: session.user.id, email: session.user.email ?? null }
       : null
+
+  const activeUserId = user?.id ?? null
+
+  // --- Aktif sekme çalışma süresi takibi (her 60 sn'de sessiz RPC) ------
+  useEffect(() => {
+    if (!activeUserId || typeof document === 'undefined') return
+
+    let timerId: number | undefined
+    let inFlight = false
+    let disposed = false
+
+    const tick = () => {
+      if (disposed || inFlight || document.visibilityState !== 'visible') return
+      inFlight = true
+      void incrementStudySeconds(60, activeUserId)
+        .then((nextTotal) => {
+          if (disposed || nextTotal === null) return
+          setProfile((prev) => (prev && prev.id === activeUserId ? { ...prev, study_seconds: nextTotal } : prev))
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          inFlight = false
+        })
+    }
+
+    const startTimer = () => {
+      if (timerId !== undefined || document.visibilityState !== 'visible') return
+      timerId = window.setInterval(tick, 60_000)
+    }
+
+    const stopTimer = () => {
+      if (timerId !== undefined) {
+        window.clearInterval(timerId)
+        timerId = undefined
+      }
+    }
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        startTimer()
+      } else {
+        stopTimer()
+      }
+    }
+
+    startTimer()
+    document.addEventListener('visibilitychange', onVisibilityChange)
+
+    return () => {
+      disposed = true
+      stopTimer()
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+    }
+  }, [activeUserId])
 
   const profileLoading = Boolean(!isDemoMode && userId && profile?.id !== userId)
   const activeProfile = user && (!userId || profile?.id === userId) ? profile : null

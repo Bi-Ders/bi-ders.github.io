@@ -110,10 +110,11 @@ create table if not exists public.profiles (
   grade             text check (char_length(grade) <= 40),
   role              public.user_role not null default 'student',
   requested_teacher boolean not null default false,
+  study_seconds     int not null default 0 constraint profiles_study_seconds_nonneg_chk check (study_seconds >= 0),
   created_at        timestamptz not null default now(),
   updated_at        timestamptz not null default now()
 );
-comment on table public.profiles is 'Kullanıcı profilleri. role: student (varsayılan), teacher, admin; requested_teacher: öğretmenlik başvurusu.';
+comment on table public.profiles is 'Kullanıcı profilleri. role: student (varsayılan), teacher, admin; requested_teacher: öğretmenlik başvurusu; study_seconds: toplam aktif çalışma süresi (sn).';
 
 -- 3.2 CATEGORIES — dersler / konular (Ortaokul müfredatı: Türkçe, Matematik, Fen Bilimleri, ...)
 create table if not exists public.categories (
@@ -339,6 +340,7 @@ create index if not exists reports_resolved_by_idx on public.reports (resolved_b
 
 -- 3.14 MEVCUT VERİTABANLARI İÇİN İDEMPOTENT SÜTUN, URL VE JSONB KISIT EŞİTLEMESİ
 alter table public.profiles add column if not exists requested_teacher boolean not null default false;
+alter table public.profiles add column if not exists study_seconds int not null default 0;
 create index if not exists profiles_requested_teacher_idx on public.profiles (created_at desc) where requested_teacher and role = 'student';
 
 alter table public.contents      add column if not exists download_count int not null default 0;
@@ -353,6 +355,14 @@ create index if not exists forum_replies_pending_deletion_idx on public.forum_re
 
 do $$
 begin
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'profiles_study_seconds_nonneg_chk'
+       and conrelid = 'public.profiles'::regclass
+  ) then
+    alter table public.profiles
+      add constraint profiles_study_seconds_nonneg_chk check (study_seconds >= 0);
+  end if;
   if not exists (
     select 1 from pg_constraint
      where conname = 'contents_download_count_nonneg_chk'
@@ -565,7 +575,8 @@ create trigger on_auth_user_created
   after insert on auth.users
   for each row execute function private.handle_new_user();
 
--- 5.2 Rol yükseltme koruması: yalnızca admin (veya service_role) rol değiştirebilir.
+-- 5.2 Rol yükseltme ve çalışma süresi koruması: yalnızca admin (veya service_role / SECURITY DEFINER RPC)
+--     rol ve study_seconds alanlarını değiştirebilir.
 -- Bilinçli olarak SECURITY INVOKER: current_user çağıran rolü (authenticated) göstermeli.
 create or replace function private.protect_profile_role()
 returns trigger
@@ -575,13 +586,23 @@ set search_path = ''
 as $$
 begin
   if tg_op = 'INSERT' then
-    if new.role <> 'student' and not private.is_admin() and not private.is_service_context() then
-      new.role := 'student';
+    if not private.is_admin() and not private.is_service_context() then
+      if new.role <> 'student' then
+        new.role := 'student';
+      end if;
+      new.study_seconds := 0;
     end if;
-  elsif new.role is distinct from old.role
-        and not private.is_admin()
-        and not private.is_service_context() then
-    raise exception 'Rol değiştirme yetkiniz yok.' using errcode = '42501';
+  else
+    if new.role is distinct from old.role
+       and not private.is_admin()
+       and not private.is_service_context() then
+      raise exception 'Rol değiştirme yetkiniz yok.' using errcode = '42501';
+    end if;
+    if new.study_seconds is distinct from old.study_seconds
+       and not private.is_admin()
+       and not private.is_service_context() then
+      raise exception 'Çalışma süresi doğrudan değiştirilemez.' using errcode = '42501';
+    end if;
   end if;
   if new.role in ('teacher', 'admin') then
     new.requested_teacher := false;
@@ -1359,6 +1380,40 @@ $$;
 
 revoke all on function public.toggle_forum_like(text, uuid) from public, anon;
 grant execute on function public.toggle_forum_like(text, uuid) to authenticated;
+
+-- 6.6 Kullanıcı çalışma süresi sayacı (yalnızca giriş yapmış kullanıcı kendi süresini 1–120 sn artırabilir)
+create or replace function public.increment_study_seconds(p_seconds int)
+returns int
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_uid   uuid := (select auth.uid());
+  v_delta int;
+  v_total int;
+begin
+  if v_uid is null then
+    raise exception 'Çalışma süresini güncellemek için giriş yapmalısınız.' using errcode = '42501';
+  end if;
+
+  if p_seconds is null then
+    return coalesce((select study_seconds from public.profiles where id = v_uid), 0);
+  end if;
+
+  v_delta := least(greatest(p_seconds, 1), 120);
+
+  update public.profiles
+     set study_seconds = study_seconds + v_delta
+   where id = v_uid
+  returning study_seconds into v_total;
+
+  return coalesce(v_total, 0);
+end;
+$$;
+
+revoke all on function public.increment_study_seconds(int) from public, anon;
+grant execute on function public.increment_study_seconds(int) to authenticated;
 
 
 -- ---------------------------------------------------------------------

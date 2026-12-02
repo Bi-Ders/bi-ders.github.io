@@ -2631,6 +2631,36 @@ export function getDemoProfilePatch(userId: string): ProfilePatch {
   return demoStore.get<Record<string, ProfilePatch>>('profiles', {})[userId] ?? {}
 }
 
+export function getDemoStudySeconds(userId: string, baseSeconds = 0): number {
+  const saved = demoStore.get<Record<string, number>>('study_seconds', {})[userId]
+  return typeof saved === 'number' && Number.isFinite(saved) && saved >= 0 ? saved : baseSeconds
+}
+
+/**
+ * Giriş yapmış kullanıcının aktif çalışma süresini (sn) sessizce artırır.
+ * Sunucu tarafında p_seconds 1..120 aralığında sınırlandırılır ve yalnızca auth.uid() güncellenir.
+ */
+export async function incrementStudySeconds(seconds = 60, userId?: string | null): Promise<number | null> {
+  const clamped = Math.min(120, Math.max(1, Math.round(seconds)))
+  if (!supabase) {
+    if (!userId) return null
+    const map = demoStore.get<Record<string, number>>('study_seconds', {})
+    const base = mockProfiles.find((p) => p.id === userId)?.study_seconds ?? 0
+    const next = (typeof map[userId] === 'number' ? map[userId]! : base) + clamped
+    map[userId] = next
+    demoStore.set('study_seconds', map)
+    return next
+  }
+
+  try {
+    const { data, error } = await supabase.rpc('increment_study_seconds', { p_seconds: clamped })
+    if (error) return null
+    return typeof data === 'number' && Number.isFinite(data) ? data : null
+  } catch {
+    return null
+  }
+}
+
 // ---------------------------------------------------------------
 // Favoriler
 // ---------------------------------------------------------------
@@ -2810,7 +2840,7 @@ export async function getQuizResults(userId: string): Promise<QuizResult[]> {
     .select('id, quiz_id, user_id, score, total, duration_seconds, created_at, quiz:quizzes(id, title, slug)')
     .eq('user_id', userId)
     .order('created_at', { ascending: false })
-    .limit(20)
+    .limit(100)
   fail(error)
   return (data ?? []) as unknown as QuizResult[]
 }

@@ -10,6 +10,7 @@ export type Profile = {
   grade: string | null
   role: Role
   requested_teacher?: boolean
+  study_seconds?: number
   created_at: string
   /** Yalnızca istemci tarafında doldurulur (auth.users'tan) */
   email?: string | null

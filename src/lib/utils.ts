@@ -245,6 +245,19 @@ export function formatFileSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
+/** Saniye cinsinden çalışma süresini "1 sa 24 dk" veya "45 dk" biçimine çevirir */
+export function formatStudyDuration(seconds: number | null | undefined): string {
+  const safeSeconds = typeof seconds === 'number' && Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds)) : 0
+  if (safeSeconds <= 0) return '0 dk'
+  if (safeSeconds < 60) return '1 dk'
+  const totalMinutes = Math.floor(safeSeconds / 60)
+  const hours = Math.floor(totalMinutes / 60)
+  const minutes = totalMinutes % 60
+  if (hours === 0) return `${minutes} dk`
+  if (minutes === 0) return `${hours} sa`
+  return `${hours} sa ${minutes} dk`
+}
+
 /** Türkçe karakterleri dönüştürerek URL dostu kısa ad üretir */
 export function slugify(text: string) {
   const map: Record<string, string> = { ç: 'c', ğ: 'g', ı: 'i', İ: 'i', ö: 'o', ş: 's', ü: 'u' }

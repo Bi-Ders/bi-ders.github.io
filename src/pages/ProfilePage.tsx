@@ -2,14 +2,17 @@ import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type Key
 import { Link } from 'react-router-dom'
 import {
   AlertTriangle,
+  ArrowRight,
   Bookmark,
   Camera,
   CheckCircle2,
   ClipboardCheck,
+  Clock,
   LayoutDashboard,
   LogOut,
   Save,
   Trash2,
+  TrendingUp,
   Upload,
   User,
   X,
@@ -17,10 +20,11 @@ import {
 import { useAuth } from '../context/AuthContext'
 import { useAsync, usePageMeta } from '../hooks'
 import { deleteUploadedFile, getFavorites, getQuizResults, toggleFavorite, uploadAvatar } from '../services/api'
-import { cn, formatDate } from '../lib/utils'
+import { cn, formatDate, formatStudyDuration } from '../lib/utils'
 import { Avatar, Badge, Chip, PageHeader, RoleBadge } from '../components/ui/Display'
 import { Button, ButtonLink, buttonClass } from '../components/ui/Button'
 import { Alert, EmptyState, ErrorState, RowSkeleton, Spinner } from '../components/ui/Feedback'
+import type { QuizResult } from '../types'
 
 type Tab = 'info' | 'favorites' | 'quizzes'
 type AvatarNotice = { id: number; tone: 'success' | 'error'; message: string }
@@ -37,7 +41,6 @@ export function ProfilePage() {
   const [username, setUsername] = useState(profile?.username ?? '')
   const [school, setSchool] = useState(profile?.school ?? '')
   const [grade, setGrade] = useState(profile?.grade ?? '')
-  const [bio, setBio] = useState(profile?.bio ?? '')
   const [touched, setTouched] = useState(false)
   const [saving, setSaving] = useState(false)
   const [avatarAction, setAvatarAction] = useState<null | 'upload' | 'remove'>(null)
@@ -57,7 +60,6 @@ export function ProfilePage() {
   const profileUsername = profile?.username
   const profileSchool = profile?.school
   const profileGrade = profile?.grade
-  const profileBio = profile?.bio
 
   useEffect(() => {
     if (!profileId) return
@@ -65,8 +67,7 @@ export function ProfilePage() {
     setUsername(profileUsername ?? '')
     setSchool(profileSchool ?? '')
     setGrade(profileGrade ?? '')
-    setBio(profileBio ?? '')
-  }, [profileId, profileFullName, profileUsername, profileSchool, profileGrade, profileBio])
+  }, [profileId, profileFullName, profileUsername, profileSchool, profileGrade])
 
   useEffect(() => {
     if (!toast) return
@@ -85,6 +86,17 @@ export function ProfilePage() {
 
   const favorites = useAsync(() => (user ? getFavorites(user.id) : Promise.resolve([])), [user?.id])
   const results = useAsync(() => (user ? getQuizResults(user.id) : Promise.resolve([])), [user?.id])
+
+  const quizList = results.data ?? []
+  const solvedCount = quizList.length
+  const validQuizzes = quizList.filter((r) => r.total > 0)
+  const totalCorrect = validQuizzes.reduce((acc, r) => acc + r.score, 0)
+  const totalQuestions = validQuizzes.reduce((acc, r) => acc + r.total, 0)
+  const averageSuccessPct =
+    validQuizzes.length > 0
+      ? Math.round(validQuizzes.reduce((acc, r) => acc + (r.score / r.total) * 100, 0) / validQuizzes.length)
+      : null
+  const studyDurationLabel = formatStudyDuration(profile?.study_seconds)
 
   const cleanName = fullName.trim()
   const cleanUser = username.trim().toLowerCase()
@@ -231,7 +243,7 @@ export function ProfilePage() {
       cleanGrade.length < 2 ||
       cleanGrade.length > 40
     ) {
-      setErrMsg('Lütfen "Hakkında" dışındaki tüm zorunlu alanları eksiksiz ve geçerli şekilde doldur.')
+      setErrMsg('Lütfen tüm zorunlu alanları eksiksiz ve geçerli şekilde doldur.')
       return
     }
 
@@ -242,7 +254,6 @@ export function ProfilePage() {
         username: cleanUser,
         school: cleanSchool,
         grade: cleanGrade,
-        bio: bio.trim() || null,
       })
       setSavedMsg('Profil bilgilerin güncellendi.')
     } catch (err) {
@@ -309,7 +320,8 @@ export function ProfilePage() {
 
       <section className="container-page max-w-3xl py-10">
         {tab === 'info' && (
-          <form onSubmit={handleSave} noValidate className="card space-y-6 p-6 sm:p-8">
+          <div className="space-y-6">
+            <form onSubmit={handleSave} noValidate className="card space-y-6 p-6 sm:p-8">
             {/* Profil Fotoğrafı Yükleme / Değiştirme */}
             <div className="border-b border-line pb-6">
               <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
@@ -504,21 +516,6 @@ export function ProfilePage() {
               </div>
             </div>
 
-            <div>
-              <label htmlFor="p-bio" className="label">
-                Hakkında <span className="font-normal text-muted">(İsteğe bağlı)</span>
-              </label>
-              <textarea
-                id="p-bio"
-                rows={3}
-                maxLength={500}
-                className="input resize-y"
-                value={bio}
-                onChange={(e) => setBio(e.target.value)}
-                placeholder="Kısaca kendinden bahset…"
-              />
-            </div>
-
             {errMsg && <Alert tone="error">{errMsg}</Alert>}
             {savedMsg && <Alert tone="success">{savedMsg}</Alert>}
 
@@ -526,6 +523,72 @@ export function ProfilePage() {
               Değişiklikleri Kaydet
             </Button>
           </form>
+
+          {/* Çalışma Süresi & Test Başarı İstatistikleri */}
+          <div className="card space-y-6 p-6 sm:p-8" aria-labelledby="profile-stats-heading">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <p className="eyebrow">Öğrenme Özeti</p>
+                <h2 id="profile-stats-heading" className="mt-1 text-xl font-extrabold text-ink sm:text-2xl">
+                  Çalışma ve Test İstatistikleri
+                </h2>
+                <p className="mt-1 text-xs leading-relaxed text-muted sm:text-sm">
+                  Aktif çalıştığın süre ve çözdüğün testlerin başarı ortalaması otomatik olarak güncellenir.
+                </p>
+              </div>
+              <ButtonLink to="/testler" variant="secondary" size="sm" icon={<ClipboardCheck className="size-4" aria-hidden />}>
+                Test Çöz
+              </ButtonLink>
+            </div>
+
+            <StudyStatsGrid
+              studyDurationLabel={studyDurationLabel}
+              solvedCount={solvedCount}
+              averageSuccessPct={averageSuccessPct}
+              totalCorrect={totalCorrect}
+              totalQuestions={totalQuestions}
+              loading={results.loading}
+            />
+
+            <div className="border-t border-line pt-5">
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <h3 className="text-base font-extrabold text-ink">Son Çözülen Testler</h3>
+                {solvedCount > 5 && (
+                  <button
+                    type="button"
+                    onClick={() => setTab('quizzes')}
+                    className="inline-flex items-center gap-1 text-xs font-bold text-brand transition hover:underline dark:text-sun"
+                  >
+                    Tümünü Gör ({solvedCount}) <ArrowRight className="size-3.5" aria-hidden />
+                  </button>
+                )}
+              </div>
+
+              {results.loading ? (
+                <div className="overflow-hidden rounded-2xl border border-line bg-paper/45 dark:bg-[#0d1838]/55">
+                  <RowSkeleton />
+                  <RowSkeleton />
+                </div>
+              ) : results.error ? (
+                <ErrorState message={results.error} onRetry={results.reload} />
+              ) : !quizList.length ? (
+                <EmptyState
+                  icon={<ClipboardCheck className="size-6" />}
+                  title="Henüz test çözmedin"
+                  description="Konuları pekiştirmek ve doğru-yanlış istatistiklerini burada takip etmek için ilk testini çözmeye başlayabilirsin."
+                  action={<ButtonLink to="/testler" size="sm">Testlere Göz At</ButtonLink>}
+                  className="py-10"
+                />
+              ) : (
+                <div className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-paper/45 dark:bg-[#0d1838]/55">
+                  {quizList.slice(0, 5).map((r) => (
+                    <QuizResultRow key={r.id} result={r} />
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+          </div>
         )}
 
         {tab === 'favorites' && (
@@ -593,48 +656,39 @@ export function ProfilePage() {
         )}
 
         {tab === 'quizzes' && (
-          <div className="card divide-y divide-line overflow-hidden">
-            {results.loading ? (
-              <>
-                <RowSkeleton />
-                <RowSkeleton />
-              </>
-            ) : results.error ? (
-              <div className="p-5">
-                <ErrorState message={results.error} onRetry={results.reload} />
-              </div>
-            ) : !results.data?.length ? (
-              <div className="p-6">
-                <EmptyState
-                  icon={<ClipboardCheck className="size-6" />}
-                  title="Henüz tamamlanmış test yok"
-                  description="Bir test çözdüğünde puanların ve süren burada görünür."
-                  action={<ButtonLink to="/testler">Testlere git</ButtonLink>}
-                />
-              </div>
-            ) : (
-              results.data.map((r) => {
-                const pct = r.total > 0 ? Math.round((r.score / r.total) * 100) : 0
-                return (
-                  <Link
-                    key={r.id}
-                    to={`/testler/${r.quiz_id}`}
-                    className="flex items-center justify-between gap-4 px-5 py-4 transition hover:bg-paper/70"
-                  >
-                    <div>
-                      <p className="font-semibold text-ink">{r.quiz?.title ?? 'Test'}</p>
-                      <p className="text-xs text-muted">
-                        {formatDate(r.created_at)}
-                        {r.duration_seconds ? ` · ${Math.max(1, Math.round(r.duration_seconds / 60))} dk` : ''}
-                      </p>
-                    </div>
-                    <Badge tone={pct >= 75 ? 'success' : pct >= 50 ? 'brand' : 'danger'}>
-                      {r.score}/{r.total} (%{pct})
-                    </Badge>
-                  </Link>
-                )
-              })
-            )}
+          <div className="space-y-6">
+            <StudyStatsGrid
+              studyDurationLabel={studyDurationLabel}
+              solvedCount={solvedCount}
+              averageSuccessPct={averageSuccessPct}
+              totalCorrect={totalCorrect}
+              totalQuestions={totalQuestions}
+              loading={results.loading}
+            />
+
+            <div className="card divide-y divide-line overflow-hidden">
+              {results.loading ? (
+                <>
+                  <RowSkeleton />
+                  <RowSkeleton />
+                </>
+              ) : results.error ? (
+                <div className="p-5">
+                  <ErrorState message={results.error} onRetry={results.reload} />
+                </div>
+              ) : !quizList.length ? (
+                <div className="p-6">
+                  <EmptyState
+                    icon={<ClipboardCheck className="size-6" />}
+                    title="Henüz tamamlanmış test yok"
+                    description="Bir test çözdüğünde doğru-yanlış dağılımın, puanın ve süren burada görünür."
+                    action={<ButtonLink to="/testler">Testlere git</ButtonLink>}
+                  />
+                </div>
+              ) : (
+                quizList.map((r) => <QuizResultRow key={r.id} result={r} />)
+              )}
+            </div>
           </div>
         )}
       </section>
@@ -667,5 +721,106 @@ export function ProfilePage() {
         </div>
       )}
     </div>
+  )
+}
+
+function StudyStatsGrid({
+  studyDurationLabel,
+  solvedCount,
+  averageSuccessPct,
+  totalCorrect,
+  totalQuestions,
+  loading,
+}: {
+  studyDurationLabel: string
+  solvedCount: number
+  averageSuccessPct: number | null
+  totalCorrect: number
+  totalQuestions: number
+  loading: boolean
+}) {
+  return (
+    <div className="grid gap-3.5 sm:grid-cols-3">
+      <div className="rounded-2xl border border-line bg-paper/75 p-4 dark:bg-[#0d1838]/85">
+        <div className="flex items-center gap-2.5">
+          <span
+            className="grid size-9 shrink-0 place-items-center rounded-xl bg-brand-soft text-brand-dark dark:text-brand"
+            aria-hidden
+          >
+            <Clock className="size-4.5" />
+          </span>
+          <span className="text-xs font-bold tracking-wide text-muted uppercase">Toplam Çalışma Süresi</span>
+        </div>
+        <p className="mt-3 font-display text-2xl font-extrabold text-ink">{studyDurationLabel}</p>
+        <p className="mt-1 text-xs text-muted">Aktif sekmede her dakika güncellenir</p>
+      </div>
+
+      <div className="rounded-2xl border border-line bg-paper/75 p-4 dark:bg-[#0d1838]/85">
+        <div className="flex items-center gap-2.5">
+          <span
+            className="grid size-9 shrink-0 place-items-center rounded-xl bg-sun-soft text-sun-dark dark:text-sun"
+            aria-hidden
+          >
+            <ClipboardCheck className="size-4.5" />
+          </span>
+          <span className="text-xs font-bold tracking-wide text-muted uppercase">Çözülen Test</span>
+        </div>
+        <p className="mt-3 font-display text-2xl font-extrabold text-ink">{loading ? '…' : solvedCount}</p>
+        <p className="mt-1 text-xs text-muted">
+          {loading
+            ? 'Yükleniyor…'
+            : solvedCount > 0
+              ? `Toplam ${totalQuestions} soru yanıtlandı`
+              : 'Henüz tamamlanan test yok'}
+        </p>
+      </div>
+
+      <div className="rounded-2xl border border-line bg-paper/75 p-4 dark:bg-[#0d1838]/85">
+        <div className="flex items-center gap-2.5">
+          <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-success-soft text-success" aria-hidden>
+            <TrendingUp className="size-4.5" />
+          </span>
+          <span className="text-xs font-bold tracking-wide text-muted uppercase">Ortalama Başarı (%)</span>
+        </div>
+        <p className="mt-3 font-display text-2xl font-extrabold text-ink">
+          {loading ? '…' : averageSuccessPct !== null ? `%${averageSuccessPct}` : '%0'}
+        </p>
+        <p className="mt-1 text-xs text-muted">
+          {loading
+            ? 'Yükleniyor…'
+            : totalQuestions > 0
+              ? `${totalCorrect} doğru · ${Math.max(0, totalQuestions - totalCorrect)} yanlış/boş`
+              : 'İlk testini çözdüğünde hesaplanır'}
+        </p>
+      </div>
+    </div>
+  )
+}
+
+function QuizResultRow({ result }: { result: QuizResult }) {
+  const pct = result.total > 0 ? Math.round((result.score / result.total) * 100) : 0
+  const wrongOrBlank = Math.max(0, result.total - result.score)
+  return (
+    <Link
+      to={`/testler/${result.quiz_id}`}
+      className="flex flex-col gap-2.5 px-5 py-4 transition hover:bg-card/85 sm:flex-row sm:items-center sm:justify-between dark:hover:bg-[#192b5e]/70"
+    >
+      <div className="min-w-0">
+        <p className="truncate font-semibold text-ink">{result.quiz?.title ?? 'Test'}</p>
+        <p className="mt-0.5 text-xs text-muted">
+          {formatDate(result.created_at)}
+          {result.duration_seconds ? ` · ${Math.max(1, Math.round(result.duration_seconds / 60))} dk` : ''}
+        </p>
+      </div>
+      <div className="flex shrink-0 flex-wrap items-center gap-2">
+        <span className="text-xs font-semibold text-muted">
+          <span className="text-success">{result.score} D</span> ·{' '}
+          <span className="text-danger">{wrongOrBlank} Y</span>
+        </span>
+        <Badge tone={pct >= 75 ? 'success' : pct >= 50 ? 'brand' : 'danger'}>
+          {result.score}/{result.total} (%{pct})
+        </Badge>
+      </div>
+    </Link>
   )
 }
