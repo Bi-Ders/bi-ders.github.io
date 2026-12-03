@@ -41,7 +41,7 @@ export function Header() {
   return (
     <header className="relative border-b border-line bg-paper/92 backdrop-blur-md supports-[backdrop-filter]:bg-paper/82 dark:bg-[#12204a]/92 dark:supports-[backdrop-filter]:bg-[#12204a]/84">
       {/* Üst Satır: Logo, Genel Menü, Arama, Tema, Hesap */}
-      <div className="relative z-40 container-page flex h-16 items-center gap-2 sm:gap-3 lg:gap-4">
+      <div className="relative z-50 container-page flex h-16 items-center gap-2 sm:gap-3 lg:gap-4">
         <Logo className="shrink-0" />
 
         <nav aria-label="Genel menü" className="hidden items-center gap-0.5 lg:flex">

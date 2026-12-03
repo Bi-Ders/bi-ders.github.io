@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
+import { Suspense, useEffect, useState } from 'react'
 import { Link, Outlet, useLocation } from 'react-router-dom'
 import { FlaskConical, X } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
+import { Spinner } from '../ui/Feedback'
 import { Header } from './Header'
 import { Footer } from './Footer'
 import { AuthModal } from '../auth/AuthModal'
@@ -21,7 +22,15 @@ export function Layout() {
       </div>
       <ScrollToTop />
       <main id="main" className="flex-1">
-        <Outlet />
+        <Suspense
+          fallback={
+            <div className="container-page flex min-h-[45dvh] items-center justify-center py-16">
+              <Spinner size="lg" label="Sayfa yükleniyor…" />
+            </div>
+          }
+        >
+          <Outlet />
+        </Suspense>
       </main>
       <Footer />
       <AuthModal />
