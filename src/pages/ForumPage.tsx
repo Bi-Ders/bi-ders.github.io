@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { CheckCircle2, Eye, Lock, MessageSquare, Pin, Plus, Search, ShieldAlert, ThumbsUp, X } from 'lucide-react'
+import { CheckCircle2, Eye, Flag, Lock, MessageSquare, Pin, Plus, Search, ShieldAlert, ThumbsUp, X } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { useAsync, useLockBody, usePageMeta } from '../hooks'
 import { createForumTopic, getCategories, getForumTopics, getUserForumLikes } from '../services/api'
@@ -8,8 +8,9 @@ import { cn, formatNumber, formatRemainingBanTime, timeAgo } from '../lib/utils'
 import { Avatar, Badge, CategoryTag, Chip, PageHeader } from '../components/ui/Display'
 import { Button } from '../components/ui/Button'
 import { Alert, EmptyState, ErrorState, RowSkeleton } from '../components/ui/Feedback'
+import { ReportModal } from '../components/ui/ReportModal'
 import { SubjectFilterPopover } from '../components/ui/SubjectFilterPopover'
-import type { Category } from '../types'
+import type { Category, ForumTopic } from '../types'
 
 type StatusFilter = '' | 'solved' | 'open'
 
@@ -22,6 +23,7 @@ export function ForumPage() {
   const query = params.get('ara') ?? ''
   const status = (params.get('durum') ?? '') as StatusFilter
   const [modalOpen, setModalOpen] = useState(false)
+  const [reportTopic, setReportTopic] = useState<ForumTopic | null>(null)
 
   const categories = useAsync(() => getCategories(), [])
   const topics = useAsync(
@@ -224,6 +226,22 @@ export function ForumPage() {
                         authorName
                       )}{' '}
                       · Son etkinlik {timeAgo(t.last_activity_at)}
+                      {!isBanned && (
+                        <>
+                          {' · '}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (!user) return openAuth('login')
+                              setReportTopic(t)
+                            }}
+                            className="relative z-10 inline-flex items-center gap-1 font-semibold text-muted transition hover:text-danger"
+                          >
+                            <Flag className="size-3" aria-hidden />
+                            <span>Raporla</span>
+                          </button>
+                        </>
+                      )}
                     </p>
                   </div>
                   <div className="hidden shrink-0 items-center gap-3 self-center text-xs font-semibold text-muted sm:flex">
@@ -267,6 +285,17 @@ export function ForumPage() {
             setModalOpen(false)
             navigate(`/forum/${createdId}`)
           }}
+        />
+      )}
+
+      {reportTopic && user && !isBanned && (
+        <ReportModal
+          targetType="forum_post"
+          targetId={reportTopic.id}
+          targetUserId={reportTopic.author_id}
+          targetLabel={reportTopic.title}
+          reporterId={user.id}
+          onClose={() => setReportTopic(null)}
         />
       )}
     </div>

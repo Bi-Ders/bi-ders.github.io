@@ -9,6 +9,7 @@ import { ModuleIcon } from '../modules/ModuleIcon'
 import { Avatar, Logo } from '../ui/Display'
 import { Button } from '../ui/Button'
 import { ThemeToggle, ThemeToggleRow } from '../ui/ThemeToggle'
+import { NotificationBell } from './NotificationBell'
 import { SearchBar } from './SearchBar'
 
 const navLinkClass = ({ isActive }: { isActive: boolean }) =>
@@ -59,7 +60,10 @@ export function Header() {
           {loading ? (
             <div className="skeleton h-10 w-24 rounded-xl" aria-hidden />
           ) : user ? (
-            <UserMenu />
+            <>
+              <NotificationBell />
+              <UserMenu />
+            </>
           ) : (
             <LoginButton />
           )}

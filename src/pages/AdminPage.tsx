@@ -6,9 +6,11 @@ import {
   BookMarked,
   BookOpen,
   Check,
+  CheckCircle2,
   ChevronDown,
   ClipboardCheck,
   Compass,
+  ExternalLink,
   Flag,
   Gamepad2,
   GraduationCap,
@@ -27,6 +29,8 @@ import {
   adminDeleteUser,
   adminUnbanUser,
   deleteContactMessage,
+  deleteForumReply,
+  deleteForumTopic,
   getAdminStats,
   getAllProfiles,
   getCategories,
@@ -35,18 +39,20 @@ import {
   getReports,
   getTeacherRequests,
   purgeForumItem,
+  resolveReportsForTarget,
   restoreForumItem,
   reviewTeacherRequest,
   setUserRole,
+  updateReportStatus,
 } from '../services/api'
 import { cn, formatDate, formatDateTime, formatRemainingBanTime, isBanActive, roleLabels } from '../lib/utils'
-import type { AuthorSummary, ContentReport, PendingForumItem, Profile, Role } from '../types'
+import type { AuthorSummary, ContentReport, PendingForumItem, Profile, ReportStatus, Role } from '../types'
 import { ResourceManager } from '../components/admin/ResourceManager'
 import { ActivityManager } from '../components/admin/ActivityManager'
 import { QuizManager } from '../components/admin/QuizManager'
 import { BookManager } from '../components/admin/BookManager'
 import { ContentGuide } from '../components/admin/ContentGuide'
-import { Avatar, Badge, PageHeader, RoleBadge } from '../components/ui/Display'
+import { Avatar, Badge, Chip, PageHeader, RoleBadge } from '../components/ui/Display'
 import { Button } from '../components/ui/Button'
 import { Alert, EmptyState, ErrorState, RowSkeleton, Skeleton } from '../components/ui/Feedback'
 
@@ -124,7 +130,10 @@ export function AdminPage() {
   const [busyKey, setBusyKey] = useState<string | null>(null)
   const [confirmMessageId, setConfirmMessageId] = useState<string | null>(null)
   const [confirmPurgeKey, setConfirmPurgeKey] = useState<string | null>(null)
+  const [confirmReportDeleteId, setConfirmReportDeleteId] = useState<string | null>(null)
+  const [reportFilter, setReportFilter] = useState<'all' | ReportStatus>('all')
   const [banTarget, setBanTarget] = useState<Profile | null>(null)
+  const [banSourceReportId, setBanSourceReportId] = useState<string | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<Profile | null>(null)
 
   const currentAuthor: AuthorSummary = {
@@ -230,13 +239,107 @@ export function AdminPage() {
               : u,
           ) ?? prev,
       )
+      if (banSourceReportId) {
+        await updateReportStatus(banSourceReportId, 'resolved').catch(() => undefined)
+        reports.setData((prev) =>
+          prev?.map((r) => (r.id === banSourceReportId ? { ...r, status: 'resolved' } : r)) ?? prev,
+        )
+        stats.reload()
+      }
       setBanTarget(null)
+      setBanSourceReportId(null)
       setFeedback(
         `"${targetUser.full_name ?? targetUser.email ?? 'Kullanıcı'}" hesabı kısıtlandı (${formatRemainingBanTime(res.banned_until)}).`,
       )
     } finally {
       setBusyKey(null)
     }
+  }
+
+  const handleReportStatusChange = async (rep: ContentReport, nextStatus: 'resolved' | 'dismissed') => {
+    setFeedback(null)
+    setBusyKey(`report-status:${rep.id}`)
+    try {
+      await updateReportStatus(rep.id, nextStatus)
+      reports.setData((prev) => prev?.map((r) => (r.id === rep.id ? { ...r, status: nextStatus } : r)) ?? prev)
+      stats.reload()
+      setFeedback(nextStatus === 'dismissed' ? 'Rapor kapatıldı / reddedildi.' : 'Rapor çözüldü olarak işaretlendi.')
+    } catch (err) {
+      setFeedback(`Hata: ${(err as Error).message}`)
+    } finally {
+      setBusyKey(null)
+    }
+  }
+
+  const handleReportDeleteContent = async (rep: ContentReport) => {
+    setFeedback(null)
+    setBusyKey(`report-del:${rep.id}`)
+    try {
+      if (rep.target_preview?.exists !== false) {
+        if (rep.target_type === 'forum_post') {
+          await deleteForumTopic(rep.target_id)
+        } else {
+          await deleteForumReply(rep.target_id)
+        }
+      }
+      await resolveReportsForTarget(rep.target_type, rep.target_id, 'resolved').catch(() => undefined)
+      if (rep.status === 'open') {
+        await updateReportStatus(rep.id, 'resolved').catch(() => undefined)
+      }
+      reports.setData((prev) =>
+        prev?.map((r) => {
+          const sameTarget = r.target_type === rep.target_type && r.target_id === rep.target_id
+          const removedPostChild =
+            rep.target_type === 'forum_post' && r.target_preview?.topic_id === rep.target_id
+          if (!sameTarget && !removedPostChild && r.id !== rep.id) return r
+          return {
+            ...r,
+            status: sameTarget || r.id === rep.id ? 'resolved' : r.status,
+            target_preview: r.target_preview
+              ? { ...r.target_preview, exists: false, topic_id: null }
+              : null,
+          }
+        }) ?? prev,
+      )
+      setConfirmReportDeleteId(null)
+      stats.reload()
+      setFeedback(
+        rep.target_type === 'forum_post'
+          ? 'Şikayet edilen forum gönderisi silindi ve rapor çözüldü olarak işaretlendi.'
+          : 'Şikayet edilen yorum silindi ve rapor çözüldü olarak işaretlendi.',
+      )
+    } catch (err) {
+      setFeedback(`Hata: ${(err as Error).message}`)
+    } finally {
+      setBusyKey(null)
+    }
+  }
+
+  const handleOpenBanFromReport = (rep: ContentReport) => {
+    const targetId = rep.target_user_id
+    if (!targetId) return
+    if (targetId === user?.id) {
+      setFeedback('Hata: Yönetici kendi hesabını kısıtlayamaz.')
+      return
+    }
+    const existingProfile = users.data?.find((u) => u.id === targetId)
+    const fallbackProfile: Profile = existingProfile ?? {
+      id: targetId,
+      full_name: rep.target_user?.full_name ?? 'Üye',
+      username: null,
+      avatar_url: rep.target_user?.avatar_url ?? null,
+      bio: null,
+      school: null,
+      grade: null,
+      role: rep.target_user?.role ?? 'student',
+      ban_reason: rep.reason,
+      created_at: rep.created_at,
+    }
+    setBanSourceReportId(rep.id)
+    setBanTarget({
+      ...fallbackProfile,
+      ban_reason: fallbackProfile.ban_reason || rep.reason,
+    })
   }
 
   const handleUnbanUser = async (targetUser: Profile) => {
@@ -540,38 +643,252 @@ export function AdminPage() {
         )}
 
         {tab === 'reports' && isAdmin && (
-          <div className="card divide-y divide-line overflow-hidden">
-            {reports.loading ? (
-              <>
-                <RowSkeleton />
-                <RowSkeleton />
-              </>
-            ) : reports.error ? (
-              <div className="p-4 sm:p-5">
-                <ErrorState message={reports.error} onRetry={reports.reload} />
+          <div className="space-y-4">
+            <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+              <div>
+                <h2 className="text-lg font-extrabold text-ink">
+                  Şikayet ve İçerik Raporları ({reports.data?.length ?? 0})
+                </h2>
+                <p className="text-xs text-muted">
+                  Üyelerin forum gönderileri ve yorumları için ilettiği bildirimleri inceleyin ve hızlıca işlem yapın.
+                </p>
               </div>
-            ) : !reports.data?.length ? (
-              <div className="p-5 sm:p-6">
-                <EmptyState
-                  icon={<Flag className="size-6" />}
-                  title="Bekleyen şikayet veya rapor yok"
-                  description="Forum gönderi ve yorumlarından bildirilen içerikler burada listelenir."
-                />
+              <div className="flex gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] sm:flex-wrap sm:overflow-visible sm:pb-0 [&::-webkit-scrollbar]:hidden">
+                <Chip active={reportFilter === 'all'} onClick={() => setReportFilter('all')}>
+                  Tümü ({reports.data?.length ?? 0})
+                </Chip>
+                <Chip active={reportFilter === 'open'} onClick={() => setReportFilter('open')}>
+                  Açık ({openReportCount})
+                </Chip>
+                <Chip active={reportFilter === 'resolved'} onClick={() => setReportFilter('resolved')}>
+                  Çözülenler ({reports.data?.filter((r) => r.status === 'resolved').length ?? 0})
+                </Chip>
+                <Chip active={reportFilter === 'dismissed'} onClick={() => setReportFilter('dismissed')}>
+                  Reddedilenler ({reports.data?.filter((r) => r.status === 'dismissed').length ?? 0})
+                </Chip>
               </div>
-            ) : (
-              reports.data.map((rep) => (
-                <div key={rep.id} className="px-4 py-4 sm:px-5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Badge tone={rep.status === 'open' ? 'danger' : rep.status === 'resolved' ? 'success' : 'neutral'}>
-                      {rep.status === 'open' ? 'Açık' : rep.status === 'resolved' ? 'Çözüldü' : 'Reddedildi'}
-                    </Badge>
-                    <Badge tone="neutral">{rep.target_type === 'forum_post' ? 'Forum Konusu' : 'Forum Yorumu'}</Badge>
-                    <span className="text-xs text-muted">{formatDateTime(rep.created_at)}</span>
-                  </div>
-                  <p className="mt-2 text-sm font-semibold break-words text-ink">{rep.reason}</p>
+            </div>
+
+            <div className="card divide-y divide-line overflow-hidden">
+              {reports.loading ? (
+                <>
+                  <RowSkeleton />
+                  <RowSkeleton />
+                </>
+              ) : reports.error ? (
+                <div className="p-4 sm:p-5">
+                  <ErrorState message={reports.error} onRetry={reports.reload} />
                 </div>
-              ))
-            )}
+              ) : (() => {
+                  const filteredReports = (reports.data ?? []).filter(
+                    (r) => reportFilter === 'all' || r.status === reportFilter,
+                  )
+                  if (!filteredReports.length) {
+                    return (
+                      <div className="p-5 sm:p-6">
+                        <EmptyState
+                          icon={<Flag className="size-6" />}
+                          title="Bu filtrede şikayet veya rapor yok"
+                          description="Forum gönderi ve yorumlarından bildirilen içerikler burada listelenir."
+                        />
+                      </div>
+                    )
+                  }
+                  return filteredReports.map((rep) => {
+                    const statusBusy = busyKey === `report-status:${rep.id}`
+                    const delBusy = busyKey === `report-del:${rep.id}`
+                    const anyBusy = statusBusy || delBusy
+                    const contentExists = rep.target_preview?.exists !== false
+                    const targetHref = rep.target_preview?.topic_id
+                      ? rep.target_type === 'forum_comment'
+                        ? `/forum/${rep.target_preview.topic_id}#yorum-${rep.target_id}`
+                        : `/forum/${rep.target_preview.topic_id}`
+                      : null
+                    const targetUserIsSelf = Boolean(rep.target_user_id && rep.target_user_id === user?.id)
+
+                    return (
+                      <div key={rep.id} className="space-y-3.5 px-4 py-4 sm:px-5 sm:py-5">
+                        {/* Üst satır: durum, tür ve tarih */}
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Badge
+                              tone={
+                                rep.status === 'open'
+                                  ? 'danger'
+                                  : rep.status === 'resolved'
+                                    ? 'success'
+                                    : 'neutral'
+                              }
+                            >
+                              {rep.status === 'open'
+                                ? 'Açık Rapor'
+                                : rep.status === 'resolved'
+                                  ? 'Çözüldü'
+                                  : 'Reddedildi'}
+                            </Badge>
+                            <Badge tone="brand">
+                              {rep.target_type === 'forum_post' ? 'Forum Gönderisi' : 'Forum Yorumu'}
+                            </Badge>
+                            {!contentExists && <Badge tone="neutral">İçerik Silinmiş</Badge>}
+                          </div>
+                          <span className="text-xs text-muted">{formatDateTime(rep.created_at)}</span>
+                        </div>
+
+                        {/* Şikayet sebebi */}
+                        <div className="rounded-xl border border-danger/30 bg-danger-soft/45 px-3.5 py-2.5 dark:border-red-500/35 dark:bg-red-950/35">
+                          <p className="text-[11px] font-extrabold tracking-wider text-danger uppercase dark:text-red-300">
+                            Şikayet Sebebi
+                          </p>
+                          <p className="mt-0.5 text-sm font-semibold break-words whitespace-pre-line text-ink">
+                            {rep.reason}
+                          </p>
+                        </div>
+
+                        {/* Şikayet edilen içerik özeti */}
+                        {rep.target_preview && (
+                          <div className="rounded-xl border border-line bg-paper/75 p-3.5 dark:bg-[#0d1838]/75">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <p className="min-w-0 text-xs font-extrabold text-ink">
+                                {rep.target_preview.title}
+                              </p>
+                              {targetHref && contentExists && (
+                                <Link
+                                  to={targetHref}
+                                  className="inline-flex shrink-0 items-center gap-1 text-xs font-bold text-brand hover:underline dark:text-sun"
+                                >
+                                  İçeriğe Git <ExternalLink className="size-3" aria-hidden />
+                                </Link>
+                              )}
+                            </div>
+                            <p className="mt-1 line-clamp-3 text-xs leading-relaxed break-words whitespace-pre-line text-muted">
+                              {rep.target_preview.excerpt}
+                            </p>
+                          </div>
+                        )}
+
+                        {/* Şikayet eden & edilen kullanıcılar + Hızlı Aksiyonlar */}
+                        <div className="flex flex-col gap-3 pt-0.5 lg:flex-row lg:items-center lg:justify-between">
+                          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs">
+                            <div className="flex min-w-0 items-center gap-2">
+                              <span className="font-semibold text-muted">Şikayet eden:</span>
+                              <Link
+                                to={`/profil/${rep.reporter_id}`}
+                                className="inline-flex min-w-0 items-center gap-1.5 font-bold text-ink hover:text-brand hover:underline"
+                              >
+                                <Avatar
+                                  name={rep.reporter?.full_name}
+                                  src={rep.reporter?.avatar_url}
+                                  size="sm"
+                                  className="size-6 text-[10px]"
+                                />
+                                <span className="truncate">{rep.reporter?.full_name ?? 'Üye'}</span>
+                              </Link>
+                            </div>
+
+                            <div className="flex min-w-0 items-center gap-2">
+                              <span className="font-semibold text-muted">İçerik sahibi:</span>
+                              {rep.target_user_id ? (
+                                <Link
+                                  to={`/profil/${rep.target_user_id}`}
+                                  className="inline-flex min-w-0 items-center gap-1.5 font-bold text-ink hover:text-brand hover:underline"
+                                >
+                                  <Avatar
+                                    name={rep.target_user?.full_name}
+                                    src={rep.target_user?.avatar_url}
+                                    size="sm"
+                                    className="size-6 text-[10px]"
+                                  />
+                                  <span className="truncate">{rep.target_user?.full_name ?? 'Üye'}</span>
+                                </Link>
+                              ) : (
+                                <span className="text-muted">Bilinmiyor</span>
+                              )}
+                              {rep.target_user?.role && <RoleBadge role={rep.target_user.role} />}
+                            </div>
+                          </div>
+
+                          {/* Hızlı Aksiyonlar */}
+                          <div className="flex flex-wrap items-center gap-2 lg:shrink-0">
+                            {contentExists &&
+                              (confirmReportDeleteId === rep.id ? (
+                                <span className="flex flex-wrap items-center gap-1.5 rounded-xl border border-danger/40 bg-danger-soft px-2.5 py-1.5">
+                                  <span className="text-xs font-bold text-danger">İçerik silinsin mi?</span>
+                                  <Button
+                                    size="sm"
+                                    variant="danger"
+                                    loading={delBusy}
+                                    onClick={() => void handleReportDeleteContent(rep)}
+                                    className="h-7 px-2.5 text-xs"
+                                  >
+                                    Evet, Sil
+                                  </Button>
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    disabled={delBusy}
+                                    onClick={() => setConfirmReportDeleteId(null)}
+                                    className="h-7 px-2 text-xs"
+                                  >
+                                    Vazgeç
+                                  </Button>
+                                </span>
+                              ) : (
+                                <Button
+                                  size="sm"
+                                  variant="danger"
+                                  disabled={anyBusy}
+                                  onClick={() => setConfirmReportDeleteId(rep.id)}
+                                  icon={<Trash2 className="size-3.5" aria-hidden />}
+                                >
+                                  İçeriği Sil
+                                </Button>
+                              ))}
+
+                            {rep.target_user_id && !targetUserIsSelf && (
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                disabled={anyBusy}
+                                onClick={() => handleOpenBanFromReport(rep)}
+                                icon={<Ban className="size-3.5 text-danger" aria-hidden />}
+                              >
+                                Kullanıcıyı Kısıtla
+                              </Button>
+                            )}
+
+                            {rep.status === 'open' && (
+                              <>
+                                {!contentExists && (
+                                  <Button
+                                    size="sm"
+                                    variant="secondary"
+                                    loading={statusBusy}
+                                    disabled={anyBusy}
+                                    onClick={() => void handleReportStatusChange(rep, 'resolved')}
+                                    icon={<CheckCircle2 className="size-3.5 text-success" aria-hidden />}
+                                  >
+                                    Çözüldü
+                                  </Button>
+                                )}
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  loading={statusBusy}
+                                  disabled={anyBusy}
+                                  onClick={() => void handleReportStatusChange(rep, 'dismissed')}
+                                  icon={<X className="size-3.5" aria-hidden />}
+                                >
+                                  Kapat / Reddet
+                                </Button>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    )
+                  })
+                })()}
+            </div>
           </div>
         )}
 
@@ -911,7 +1228,10 @@ export function AdminPage() {
           target={banTarget}
           busy={busyKey === `ban:${banTarget.id}`}
           onClose={() => {
-            if (busyKey !== `ban:${banTarget.id}`) setBanTarget(null)
+            if (busyKey !== `ban:${banTarget.id}`) {
+              setBanTarget(null)
+              setBanSourceReportId(null)
+            }
           }}
           onSubmit={(reason, durationHours) => handleBanSubmit(banTarget, reason, durationHours)}
         />

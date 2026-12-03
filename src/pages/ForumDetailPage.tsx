@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import {
   ArrowLeft,
   Bookmark,
   BookmarkCheck,
   CheckCircle2,
+  Flag,
   Lock,
   LogIn,
   MessageSquare,
@@ -37,9 +38,12 @@ import { cn, formatDate, formatRemainingBanTime, timeAgo } from '../lib/utils'
 import { Avatar, Badge, CategoryTag, RoleBadge } from '../components/ui/Display'
 import { Button, ButtonLink } from '../components/ui/Button'
 import { Alert, EmptyState, ErrorState, Skeleton } from '../components/ui/Feedback'
+import { ReportModal } from '../components/ui/ReportModal'
+import type { ReportTargetType } from '../types'
 
 export function ForumDetailPage() {
   const { id = '' } = useParams()
+  const location = useLocation()
   const navigate = useNavigate()
   const { user, profile, isStaff, isAdmin, isBanned, openAuth } = useAuth()
   /** Onaylı öğretmen (yönetici değil): silme işlemi gizli silme talebine dönüşür */
@@ -62,11 +66,27 @@ export function ForumDetailPage() {
   const [confirmReplyId, setConfirmReplyId] = useState<string | null>(null)
   const [replyBusyId, setReplyBusyId] = useState<string | null>(null)
   const [replyActionError, setReplyActionError] = useState<string | null>(null)
+  const [reportTarget, setReportTarget] = useState<{
+    type: ReportTargetType
+    id: string
+    userId: string | null
+    label: string
+  } | null>(null)
 
   const topicId = data?.topic.id ?? null
   const replyIdsKey = useMemo(() => (data?.replies ?? []).map((r) => r.id).join(','), [data?.replies])
 
   usePageMeta(data?.topic.title ?? 'Forum Konusu')
+
+  // Bildirimden #yorum-<id> ile gelindiğinde ilgili yoruma yumuşak kaydır
+  useEffect(() => {
+    if (!location.hash.startsWith('#yorum-') || !replyIdsKey) return
+    const targetId = location.hash.slice(1)
+    const timer = window.setTimeout(() => {
+      document.getElementById(targetId)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }, 80)
+    return () => window.clearTimeout(timer)
+  }, [location.hash, replyIdsKey])
 
   useEffect(() => {
     if (!topicId) return
@@ -547,6 +567,27 @@ export function ForumDetailPage() {
             >
               {fav ? 'Kaydedildi' : 'Kaydet'}
             </Button>
+
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={isBanned}
+              title={isBanned ? 'Hesabınız kısıtlı olduğu için rapor gönderemezsiniz' : 'Konuyu raporla'}
+              onClick={() => {
+                if (!user) return openAuth('login')
+                if (isBanned) return
+                setReportTarget({
+                  type: 'forum_post',
+                  id: topic.id,
+                  userId: topic.author_id,
+                  label: topic.title,
+                })
+              }}
+              icon={<Flag className="size-3.5" aria-hidden />}
+              className="text-muted hover:text-danger"
+            >
+              Raporla
+            </Button>
           </div>
         </div>
 
@@ -678,6 +719,24 @@ export function ForumDetailPage() {
                     </button>
 
                     <div className="flex flex-wrap items-center gap-2">
+                      {!isBanned && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!user) return openAuth('login')
+                            setReportTarget({
+                              type: 'forum_comment',
+                              id: r.id,
+                              userId: r.author_id,
+                              label: r.body.slice(0, 80),
+                            })
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-muted transition hover:bg-danger-soft/60 hover:text-danger"
+                        >
+                          <Flag className="size-3.5" aria-hidden />
+                          <span>Raporla</span>
+                        </button>
+                      )}
                       {canAcceptSolution && !isBanned && (
                         <button
                           type="button"
@@ -791,6 +850,17 @@ export function ForumDetailPage() {
           </form>
         )}
       </section>
+
+      {reportTarget && user && !isBanned && (
+        <ReportModal
+          targetType={reportTarget.type}
+          targetId={reportTarget.id}
+          targetUserId={reportTarget.userId}
+          targetLabel={reportTarget.label}
+          reporterId={user.id}
+          onClose={() => setReportTarget(null)}
+        />
+      )}
     </div>
   )
 }
