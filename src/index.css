@@ -59,6 +59,20 @@
     from { background-position: -200% 0; }
     to { background-position: 200% 0; }
   }
+  @keyframes streak-flicker {
+    0%, 100% { transform: scale(1) rotate(0deg) translateY(0); }
+    28% { transform: scale(1.03, 0.97) rotate(-1.5deg) translateY(-0.4px); }
+    56% { transform: scale(0.98, 1.04) rotate(1.4deg) translateY(-0.8px); }
+    82% { transform: scale(1.02, 0.99) rotate(-0.8deg) translateY(-0.2px); }
+  }
+  @keyframes streak-aura {
+    0%, 100% { opacity: 0.55; transform: scale(0.96); }
+    50% { opacity: 0.92; transform: scale(1.06); }
+  }
+  @keyframes streak-spark-rise {
+    0%, 100% { opacity: 0.35; transform: translateY(0) scale(0.85); }
+    50% { opacity: 1; transform: translateY(-2.2px) scale(1.12); }
+  }
 }
 
 /* =========================================================
@@ -243,5 +257,31 @@
   }
   .prose-biders strong {
     @apply font-semibold text-ink;
+  }
+
+  .streak-flame-body {
+    transform-box: view-box;
+    transform-origin: 50% 84%;
+    animation: streak-flicker 2.4s ease-in-out infinite;
+  }
+  .streak-flame-body-fast {
+    transform-box: view-box;
+    transform-origin: 50% 84%;
+    animation: streak-flicker 1.75s ease-in-out infinite;
+  }
+  .streak-flame-aura {
+    transform-box: view-box;
+    transform-origin: 50% 62%;
+    animation: streak-aura 2.2s ease-in-out infinite;
+  }
+  .streak-flame-spark {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: streak-spark-rise 1.9s ease-in-out infinite;
+  }
+  .streak-flame-spark-delayed {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: streak-spark-rise 2.3s ease-in-out 0.65s infinite;
   }
 }

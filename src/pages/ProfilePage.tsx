@@ -20,10 +20,18 @@ import {
 import { useAuth } from '../context/AuthContext'
 import { useAsync, usePageMeta } from '../hooks'
 import { deleteUploadedFile, getFavorites, getQuizResults, toggleFavorite, uploadAvatar } from '../services/api'
-import { cn, formatDate, formatStudyDuration } from '../lib/utils'
+import {
+  cn,
+  formatDate,
+  formatStudyDuration,
+  getEffectiveStreak,
+  getIstanbulDateKey,
+  getStreakStageLabel,
+} from '../lib/utils'
 import { Avatar, Badge, Chip, PageHeader, RoleBadge } from '../components/ui/Display'
 import { Button, ButtonLink, buttonClass } from '../components/ui/Button'
 import { Alert, EmptyState, ErrorState, RowSkeleton, Spinner } from '../components/ui/Feedback'
+import { StreakFlame } from '../components/ui/StreakFlame'
 import type { QuizResult } from '../types'
 
 type Tab = 'info' | 'favorites' | 'quizzes'
@@ -97,6 +105,12 @@ export function ProfilePage() {
       ? Math.round(validQuizzes.reduce((acc, r) => acc + (r.score / r.total) * 100, 0) / validQuizzes.length)
       : null
   const studyDurationLabel = formatStudyDuration(profile?.study_seconds)
+  const currentStreak = getEffectiveStreak(profile)
+  const longestStreak = Math.max(profile?.longest_streak ?? 0, currentStreak)
+  const todayKey = getIstanbulDateKey()
+  const completedTodayStreak = profile?.last_streak_date?.slice(0, 10) === todayKey
+  const todayStudySeconds =
+    profile?.daily_study_date?.slice(0, 10) === todayKey ? Math.max(0, profile.daily_study_seconds ?? 0) : 0
 
   const cleanName = fullName.trim()
   const cleanUser = username.trim().toLowerCase()
@@ -281,6 +295,23 @@ export function ProfilePage() {
             {profile?.role === 'student' && profile.requested_teacher && (
               <Badge tone="sun">Öğretmen Onayı Bekliyor</Badge>
             )}
+            <span
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-0.5 text-xs font-bold',
+                currentStreak >= 5
+                  ? 'border-sky-500/40 bg-sky-500/10 text-sky-700 dark:border-sky-400/40 dark:bg-sky-400/15 dark:text-sky-200'
+                  : currentStreak > 0
+                    ? 'border-amber-500/40 bg-sun-soft text-sun-dark dark:border-sun/40 dark:text-sun'
+                    : 'border-line bg-card text-muted',
+              )}
+            >
+              <StreakFlame days={currentStreak} size="xs" />
+              <span>Güncel Seri: {currentStreak} gün</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-card px-2.5 py-0.5 text-xs font-bold text-ink-soft">
+              <StreakFlame days={longestStreak} size="xs" />
+              <span>En Uzun: {longestStreak} gün</span>
+            </span>
             {profile?.email && <span>{profile.email}</span>}
             {profile?.school && <span>· {profile.school}</span>}
             {profile?.grade && <span>· {profile.grade}</span>}
@@ -552,6 +583,10 @@ export function ProfilePage() {
             </div>
 
             <StudyStatsGrid
+              currentStreak={currentStreak}
+              longestStreak={longestStreak}
+              completedTodayStreak={completedTodayStreak}
+              todayStudySeconds={todayStudySeconds}
               studyDurationLabel={studyDurationLabel}
               solvedCount={solvedCount}
               averageSuccessPct={averageSuccessPct}
@@ -668,6 +703,10 @@ export function ProfilePage() {
         {tab === 'quizzes' && (
           <div className="space-y-6">
             <StudyStatsGrid
+              currentStreak={currentStreak}
+              longestStreak={longestStreak}
+              completedTodayStreak={completedTodayStreak}
+              todayStudySeconds={todayStudySeconds}
               studyDurationLabel={studyDurationLabel}
               solvedCount={solvedCount}
               averageSuccessPct={averageSuccessPct}
@@ -735,6 +774,10 @@ export function ProfilePage() {
 }
 
 function StudyStatsGrid({
+  currentStreak,
+  longestStreak,
+  completedTodayStreak,
+  todayStudySeconds,
   studyDurationLabel,
   solvedCount,
   averageSuccessPct,
@@ -742,6 +785,10 @@ function StudyStatsGrid({
   totalQuestions,
   loading,
 }: {
+  currentStreak: number
+  longestStreak: number
+  completedTodayStreak: boolean
+  todayStudySeconds: number
   studyDurationLabel: string
   solvedCount: number
   averageSuccessPct: number | null
@@ -749,59 +796,136 @@ function StudyStatsGrid({
   totalQuestions: number
   loading: boolean
 }) {
+  const remainingMinutes = Math.max(1, Math.ceil((300 - todayStudySeconds) / 60))
+
   return (
-    <div className="grid gap-3.5 sm:grid-cols-3">
-      <div className="rounded-2xl border border-line bg-paper/75 p-4 dark:bg-[#0d1838]/85">
-        <div className="flex items-center gap-2.5">
+    <div className="space-y-3.5">
+      {/* Günlük Seri Kartları */}
+      <div className="grid gap-3.5 sm:grid-cols-2">
+        <div
+          className={cn(
+            'flex items-center gap-3.5 rounded-2xl border p-4',
+            currentStreak >= 5
+              ? 'border-sky-500/35 bg-sky-500/[0.06] dark:border-sky-400/35 dark:bg-sky-400/[0.08]'
+              : 'border-line bg-paper/75 dark:bg-[#0d1838]/85',
+          )}
+        >
           <span
-            className="grid size-9 shrink-0 place-items-center rounded-xl bg-brand-soft text-brand-dark dark:text-brand"
-            aria-hidden
+            className={cn(
+              'grid size-12 shrink-0 place-items-center rounded-2xl border',
+              currentStreak >= 5
+                ? 'border-sky-500/30 bg-sky-500/12 dark:border-sky-400/35 dark:bg-sky-400/15'
+                : currentStreak > 0
+                  ? 'border-amber-500/30 bg-sun-soft dark:border-sun/30'
+                  : 'border-line bg-card dark:bg-[#192b5e]',
+            )}
           >
-            <Clock className="size-4.5" />
+            <StreakFlame days={currentStreak} size="lg" />
           </span>
-          <span className="text-xs font-bold tracking-wide text-muted uppercase">Toplam Çalışma Süresi</span>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
+              <span className="text-xs font-bold tracking-wide text-muted uppercase">Güncel Seri</span>
+              <span className="text-[11px] font-bold text-ink-soft">{getStreakStageLabel(currentStreak)}</span>
+            </div>
+            <p className="mt-1 font-display text-2xl font-extrabold text-ink">
+              {currentStreak} <span className="text-sm font-bold text-muted">gün</span>
+            </p>
+            <p className="mt-0.5 text-xs text-muted">
+              {completedTodayStreak
+                ? 'Bugünkü seri hedefi tamamlandı'
+                : `Bugün ${remainingMinutes} dk çalışma veya 1 test ile seriyi ilerlet`}
+            </p>
+          </div>
         </div>
-        <p className="mt-3 font-display text-2xl font-extrabold text-ink">{studyDurationLabel}</p>
-        <p className="mt-1 text-xs text-muted">Aktif sekmede her dakika güncellenir</p>
+
+        <div
+          className={cn(
+            'flex items-center gap-3.5 rounded-2xl border p-4',
+            longestStreak >= 5
+              ? 'border-sky-500/30 bg-sky-500/[0.05] dark:border-sky-400/30 dark:bg-sky-400/[0.07]'
+              : 'border-line bg-paper/75 dark:bg-[#0d1838]/85',
+          )}
+        >
+          <span
+            className={cn(
+              'grid size-12 shrink-0 place-items-center rounded-2xl border',
+              longestStreak >= 5
+                ? 'border-sky-500/30 bg-sky-500/12 dark:border-sky-400/35 dark:bg-sky-400/15'
+                : longestStreak > 0
+                  ? 'border-amber-500/30 bg-sun-soft dark:border-sun/30'
+                  : 'border-line bg-card dark:bg-[#192b5e]',
+            )}
+          >
+            <StreakFlame days={longestStreak} size="lg" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <span className="text-xs font-bold tracking-wide text-muted uppercase">En Uzun Seri</span>
+            <p className="mt-1 font-display text-2xl font-extrabold text-ink">
+              {longestStreak} <span className="text-sm font-bold text-muted">gün</span>
+            </p>
+            <p className="mt-0.5 text-xs text-muted">
+              {longestStreak >= 5
+                ? '5+ gün mavi alev seviyesine ulaşıldı'
+                : '5 güne ulaştığında mavi alev kilidi açılır'}
+            </p>
+          </div>
+        </div>
       </div>
 
-      <div className="rounded-2xl border border-line bg-paper/75 p-4 dark:bg-[#0d1838]/85">
-        <div className="flex items-center gap-2.5">
-          <span
-            className="grid size-9 shrink-0 place-items-center rounded-xl bg-sun-soft text-sun-dark dark:text-sun"
-            aria-hidden
-          >
-            <ClipboardCheck className="size-4.5" />
-          </span>
-          <span className="text-xs font-bold tracking-wide text-muted uppercase">Çözülen Test</span>
+      {/* Çalışma ve Test Metrikleri */}
+      <div className="grid gap-3.5 sm:grid-cols-3">
+        <div className="rounded-2xl border border-line bg-paper/75 p-4 dark:bg-[#0d1838]/85">
+          <div className="flex items-center gap-2.5">
+            <span
+              className="grid size-9 shrink-0 place-items-center rounded-xl bg-brand-soft text-brand-dark dark:text-brand"
+              aria-hidden
+            >
+              <Clock className="size-4.5" />
+            </span>
+            <span className="text-xs font-bold tracking-wide text-muted uppercase">Toplam Çalışma Süresi</span>
+          </div>
+          <p className="mt-3 font-display text-2xl font-extrabold text-ink">{studyDurationLabel}</p>
+          <p className="mt-1 text-xs text-muted">Aktif sekmede her dakika güncellenir</p>
         </div>
-        <p className="mt-3 font-display text-2xl font-extrabold text-ink">{loading ? '…' : solvedCount}</p>
-        <p className="mt-1 text-xs text-muted">
-          {loading
-            ? 'Yükleniyor…'
-            : solvedCount > 0
-              ? `Toplam ${totalQuestions} soru yanıtlandı`
-              : 'Henüz tamamlanan test yok'}
-        </p>
-      </div>
 
-      <div className="rounded-2xl border border-line bg-paper/75 p-4 dark:bg-[#0d1838]/85">
-        <div className="flex items-center gap-2.5">
-          <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-success-soft text-success" aria-hidden>
-            <TrendingUp className="size-4.5" />
-          </span>
-          <span className="text-xs font-bold tracking-wide text-muted uppercase">Ortalama Başarı (%)</span>
+        <div className="rounded-2xl border border-line bg-paper/75 p-4 dark:bg-[#0d1838]/85">
+          <div className="flex items-center gap-2.5">
+            <span
+              className="grid size-9 shrink-0 place-items-center rounded-xl bg-sun-soft text-sun-dark dark:text-sun"
+              aria-hidden
+            >
+              <ClipboardCheck className="size-4.5" />
+            </span>
+            <span className="text-xs font-bold tracking-wide text-muted uppercase">Çözülen Test</span>
+          </div>
+          <p className="mt-3 font-display text-2xl font-extrabold text-ink">{loading ? '…' : solvedCount}</p>
+          <p className="mt-1 text-xs text-muted">
+            {loading
+              ? 'Yükleniyor…'
+              : solvedCount > 0
+                ? `Toplam ${totalQuestions} soru yanıtlandı`
+                : 'Henüz tamamlanan test yok'}
+          </p>
         </div>
-        <p className="mt-3 font-display text-2xl font-extrabold text-ink">
-          {loading ? '…' : averageSuccessPct !== null ? `%${averageSuccessPct}` : '%0'}
-        </p>
-        <p className="mt-1 text-xs text-muted">
-          {loading
-            ? 'Yükleniyor…'
-            : totalQuestions > 0
-              ? `${totalCorrect} doğru · ${Math.max(0, totalQuestions - totalCorrect)} yanlış/boş`
-              : 'İlk testini çözdüğünde hesaplanır'}
-        </p>
+
+        <div className="rounded-2xl border border-line bg-paper/75 p-4 dark:bg-[#0d1838]/85">
+          <div className="flex items-center gap-2.5">
+            <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-success-soft text-success" aria-hidden>
+              <TrendingUp className="size-4.5" />
+            </span>
+            <span className="text-xs font-bold tracking-wide text-muted uppercase">Ortalama Başarı (%)</span>
+          </div>
+          <p className="mt-3 font-display text-2xl font-extrabold text-ink">
+            {loading ? '…' : averageSuccessPct !== null ? `%${averageSuccessPct}` : '%0'}
+          </p>
+          <p className="mt-1 text-xs text-muted">
+            {loading
+              ? 'Yükleniyor…'
+              : totalQuestions > 0
+                ? `${totalCorrect} doğru · ${Math.max(0, totalQuestions - totalCorrect)} yanlış/boş`
+                : 'İlk testini çözdüğünde hesaplanır'}
+          </p>
+        </div>
       </div>
     </div>
   )

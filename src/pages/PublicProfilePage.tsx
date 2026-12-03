@@ -13,16 +13,19 @@ import { useAuth } from '../context/AuthContext'
 import { useAsync, usePageMeta } from '../hooks'
 import { getPublicProfile } from '../services/api'
 import {
+  cn,
   formatDate,
   formatDateTime,
   formatNumber,
   formatRemainingBanTime,
   formatStudyDuration,
+  getStreakStageLabel,
   isBanActive,
 } from '../lib/utils'
 import { Avatar, Badge, PageHeader, RoleBadge } from '../components/ui/Display'
 import { ButtonLink } from '../components/ui/Button'
 import { EmptyState, ErrorState, RowSkeleton, Skeleton } from '../components/ui/Feedback'
+import { StreakFlame } from '../components/ui/StreakFlame'
 
 export function PublicProfilePage() {
   const { userId = '' } = useParams()
@@ -92,6 +95,8 @@ export function PublicProfilePage() {
   const isOwnProfile = Boolean(user?.id && user.id === data.id)
   const canViewPrivate = isAdmin || isOwnProfile
   const showActiveBan = canViewPrivate && isBanActive(data)
+  const currentStreak = Math.max(0, Math.floor(data.current_streak ?? 0))
+  const longestStreak = Math.max(Math.floor(data.longest_streak ?? 0), currentStreak)
 
   return (
     <div>
@@ -109,6 +114,23 @@ export function PublicProfilePage() {
           <span className="inline-flex flex-wrap items-center gap-2.5 text-sm">
             <RoleBadge role={data.role} />
             {showActiveBan && <Badge tone="danger">Hesap Kısıtlı</Badge>}
+            <span
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-0.5 text-xs font-bold',
+                currentStreak >= 5
+                  ? 'border-sky-500/40 bg-sky-500/10 text-sky-700 dark:border-sky-400/40 dark:bg-sky-400/15 dark:text-sky-200'
+                  : currentStreak > 0
+                    ? 'border-amber-500/40 bg-sun-soft text-sun-dark dark:border-sun/40 dark:text-sun'
+                    : 'border-line bg-card text-muted',
+              )}
+            >
+              <StreakFlame days={currentStreak} size="xs" />
+              <span>Güncel Seri: {formatNumber(currentStreak)} gün</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-card px-2.5 py-0.5 text-xs font-bold text-ink-soft">
+              <StreakFlame days={longestStreak} size="xs" />
+              <span>En Uzun: {formatNumber(longestStreak)} gün</span>
+            </span>
             {data.created_at && (
               <span className="inline-flex items-center gap-1.5 text-muted">
                 <Calendar className="size-3.5" aria-hidden />
@@ -178,47 +200,111 @@ export function PublicProfilePage() {
           </div>
         )}
 
-        {/* Çalışma Süresi ve Test Başarı İstatistikleri */}
-        <div className="grid gap-4 sm:grid-cols-3">
-          <div className="card p-5">
-            <div className="flex items-center gap-2 text-xs font-bold tracking-wide text-muted uppercase">
-              <span className="grid size-8 place-items-center rounded-xl bg-brand-soft text-brand-dark">
-                <Clock className="size-4" aria-hidden />
+        {/* Günlük Seri ve Çalışma / Test Başarı İstatistikleri */}
+        <div className="space-y-4">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div
+              className={cn(
+                'card flex items-center gap-4 p-5',
+                currentStreak >= 5 && 'border-sky-500/35 dark:border-sky-400/35',
+              )}
+            >
+              <span
+                className={cn(
+                  'grid size-14 shrink-0 place-items-center rounded-2xl border',
+                  currentStreak >= 5
+                    ? 'border-sky-500/30 bg-sky-500/10 dark:border-sky-400/30 dark:bg-sky-400/12'
+                    : currentStreak > 0
+                      ? 'border-amber-500/30 bg-sun-soft dark:border-sun/30'
+                      : 'border-line bg-paper-deep/80 dark:bg-[#0d1838]',
+                )}
+              >
+                <StreakFlame days={currentStreak} size="lg" />
               </span>
-              Toplam Çalışma Süresi
+              <div className="min-w-0">
+                <p className="text-xs font-bold tracking-wide text-muted uppercase">Güncel Seri</p>
+                <p className="mt-1 font-display text-3xl font-extrabold text-ink">
+                  {formatNumber(currentStreak)} <span className="text-base font-bold text-muted">gün</span>
+                </p>
+                <p className="mt-0.5 text-xs text-muted">{getStreakStageLabel(currentStreak)}</p>
+              </div>
             </div>
-            <p className="mt-3 font-display text-3xl font-extrabold text-ink">
-              {formatStudyDuration(data.study_seconds)}
-            </p>
-            <p className="mt-1 text-xs text-muted">Platformda geçirilen toplam aktif çalışma süresi</p>
+
+            <div
+              className={cn(
+                'card flex items-center gap-4 p-5',
+                longestStreak >= 5 && 'border-sky-500/30 dark:border-sky-400/30',
+              )}
+            >
+              <span
+                className={cn(
+                  'grid size-14 shrink-0 place-items-center rounded-2xl border',
+                  longestStreak >= 5
+                    ? 'border-sky-500/30 bg-sky-500/10 dark:border-sky-400/30 dark:bg-sky-400/12'
+                    : longestStreak > 0
+                      ? 'border-amber-500/30 bg-sun-soft dark:border-sun/30'
+                      : 'border-line bg-paper-deep/80 dark:bg-[#0d1838]',
+                )}
+              >
+                <StreakFlame days={longestStreak} size="lg" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-xs font-bold tracking-wide text-muted uppercase">En Uzun Seri</p>
+                <p className="mt-1 font-display text-3xl font-extrabold text-ink">
+                  {formatNumber(longestStreak)} <span className="text-base font-bold text-muted">gün</span>
+                </p>
+                <p className="mt-0.5 text-xs text-muted">
+                  {longestStreak >= 5
+                    ? 'Mavi alev barajı aşıldı (5+ gün)'
+                    : longestStreak > 0
+                      ? 'Ulaşılan en yüksek kesintisiz seri'
+                      : 'Henüz seri başlatılmadı'}
+                </p>
+              </div>
+            </div>
           </div>
 
-          <div className="card p-5">
-            <div className="flex items-center gap-2 text-xs font-bold tracking-wide text-muted uppercase">
-              <span className="grid size-8 place-items-center rounded-xl bg-sun-soft text-sun-dark">
-                <ClipboardCheck className="size-4" aria-hidden />
-              </span>
-              Çözülen Test
+          <div className="grid gap-4 sm:grid-cols-3">
+            <div className="card p-5">
+              <div className="flex items-center gap-2 text-xs font-bold tracking-wide text-muted uppercase">
+                <span className="grid size-8 place-items-center rounded-xl bg-brand-soft text-brand-dark">
+                  <Clock className="size-4" aria-hidden />
+                </span>
+                Toplam Çalışma Süresi
+              </div>
+              <p className="mt-3 font-display text-3xl font-extrabold text-ink">
+                {formatStudyDuration(data.study_seconds)}
+              </p>
+              <p className="mt-1 text-xs text-muted">Platformda geçirilen toplam aktif çalışma süresi</p>
             </div>
-            <p className="mt-3 font-display text-3xl font-extrabold text-ink">
-              {formatNumber(data.quiz_count)}
-            </p>
-            <p className="mt-1 text-xs text-muted">Tamamlanan online test sayısı</p>
-          </div>
 
-          <div className="card p-5">
-            <div className="flex items-center gap-2 text-xs font-bold tracking-wide text-muted uppercase">
-              <span className="grid size-8 place-items-center rounded-xl bg-success-soft text-success">
-                <Award className="size-4" aria-hidden />
-              </span>
-              Ortalama Başarı
+            <div className="card p-5">
+              <div className="flex items-center gap-2 text-xs font-bold tracking-wide text-muted uppercase">
+                <span className="grid size-8 place-items-center rounded-xl bg-sun-soft text-sun-dark">
+                  <ClipboardCheck className="size-4" aria-hidden />
+                </span>
+                Çözülen Test
+              </div>
+              <p className="mt-3 font-display text-3xl font-extrabold text-ink">
+                {formatNumber(data.quiz_count)}
+              </p>
+              <p className="mt-1 text-xs text-muted">Tamamlanan online test sayısı</p>
             </div>
-            <p className="mt-3 font-display text-3xl font-extrabold text-ink">
-              {data.quiz_count > 0 ? `%${data.avg_score}` : '—'}
-            </p>
-            <p className="mt-1 text-xs text-muted">
-              {data.quiz_count > 0 ? `${data.quiz_count} testin genel başarı ortalaması` : 'Henüz test çözülmedi'}
-            </p>
+
+            <div className="card p-5">
+              <div className="flex items-center gap-2 text-xs font-bold tracking-wide text-muted uppercase">
+                <span className="grid size-8 place-items-center rounded-xl bg-success-soft text-success">
+                  <Award className="size-4" aria-hidden />
+                </span>
+                Ortalama Başarı
+              </div>
+              <p className="mt-3 font-display text-3xl font-extrabold text-ink">
+                {data.quiz_count > 0 ? `%${data.avg_score}` : '—'}
+              </p>
+              <p className="mt-1 text-xs text-muted">
+                {data.quiz_count > 0 ? `${data.quiz_count} testin genel başarı ortalaması` : 'Henüz test çözülmedi'}
+              </p>
+            </div>
           </div>
         </div>
 

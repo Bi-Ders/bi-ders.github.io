@@ -41,6 +41,38 @@ export function getEffectiveStreak(
   return last >= yesterday ? raw : 0
 }
 
+export type StreakStage = 0 | 1 | 2 | 3 | 4 | 5
+
+/** Gün sayısına göre 0..5 arası alev aşamasını döner (5 = 5+ gün mavi alev) */
+export function getStreakStage(days: number): StreakStage {
+  const safe = Number.isFinite(days) ? Math.max(0, Math.floor(days)) : 0
+  if (safe === 0) return 0
+  if (safe === 1) return 1
+  if (safe === 2) return 2
+  if (safe === 3) return 3
+  if (safe === 4) return 4
+  return 5
+}
+
+/** Gün sayısına karşılık gelen seri aşama başlığını döner */
+export function getStreakStageLabel(days: number): string {
+  const stage = getStreakStage(days)
+  switch (stage) {
+    case 0:
+      return 'Sönük kor'
+    case 1:
+      return 'İlk kıvılcım'
+    case 2:
+      return 'Isınan alev'
+    case 3:
+      return 'Parlayan alev'
+    case 4:
+      return 'Güçlü altın alev'
+    case 5:
+      return 'Mavi alev serisi'
+  }
+}
+
 export function formatDate(value: string | null | undefined) {
   if (!value) return ''
   const d = new Date(value)
