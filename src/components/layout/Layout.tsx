@@ -1,17 +1,23 @@
-import { Suspense, useEffect, useState } from 'react'
+import { Suspense, useCallback, useEffect, useState } from 'react'
 import { Link, Outlet, useLocation } from 'react-router-dom'
 import { FlaskConical, X } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
 import { Spinner } from '../ui/Feedback'
 import { Header } from './Header'
 import { Footer } from './Footer'
+import { MobileBottomNav } from './MobileBottomNav'
+import { MobileExploreSheet } from './MobileExploreSheet'
 import { AuthModal } from '../auth/AuthModal'
 import { BannedAccountModal } from '../auth/BannedAccountModal'
 import { ProfileOnboardingModal } from '../auth/ProfileOnboardingModal'
 
 export function Layout() {
+  const [exploreOpen, setExploreOpen] = useState(false)
+  const toggleExplore = useCallback(() => setExploreOpen((prev) => !prev), [])
+  const closeExplore = useCallback(() => setExploreOpen(false), [])
+
   return (
-    <div className="flex min-h-dvh flex-col">
+    <div className="flex min-h-dvh flex-col pb-20 md:pb-0">
       <a href="#main" className="sr-only z-50 rounded-lg bg-ink px-4 py-2 text-paper dark:bg-sun dark:text-[#12204a] focus:not-sr-only focus:fixed focus:top-3 focus:left-3">
         İçeriğe geç
       </a>
@@ -33,6 +39,12 @@ export function Layout() {
         </Suspense>
       </main>
       <Footer />
+      <MobileBottomNav
+        exploreOpen={exploreOpen}
+        onToggleExplore={toggleExplore}
+        onCloseExplore={closeExplore}
+      />
+      <MobileExploreSheet open={exploreOpen} onClose={closeExplore} />
       <AuthModal />
       <ProfileOnboardingModal />
     </div>
