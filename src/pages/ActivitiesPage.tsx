@@ -188,7 +188,7 @@ export function ActivitiesPage() {
         </div>
       </PageHeader>
 
-      <section className="container-page py-10">
+      <section className="container-page py-5 md:py-10">
         {activities.loading ? (
           <GridSkeleton count={6} />
         ) : activities.error ? (
@@ -207,7 +207,7 @@ export function ActivitiesPage() {
             }
           />
         ) : (
-          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid gap-3 sm:grid-cols-2 md:gap-5 lg:grid-cols-3">
             {activities.data.items.map((item) => {
               const plays = playCounts[item.id] ?? item.play_count
               const safeGradient = sanitizeCardGradient(
@@ -217,9 +217,27 @@ export function ActivitiesPage() {
                   : 'from-cyan-600 via-blue-600 to-indigo-600',
               )
               return (
-                <article key={item.id} className="card card-hover flex flex-col overflow-hidden">
-                  {/* Gradyan Kapak */}
-                  <div className={`relative flex h-36 flex-col justify-between bg-gradient-to-br ${safeGradient} p-4 text-white`}>
+                <article key={item.id} className="card card-hover flex flex-col overflow-hidden max-md:rounded-xl">
+                  {/* Mobil (< 768px): İnce Kompakt Gradyan Üst Şerit */}
+                  <div
+                    className={`flex items-center justify-between gap-2 bg-gradient-to-r ${safeGradient} px-3 py-2 text-white md:hidden`}
+                  >
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-white/20 backdrop-blur-xs" aria-hidden>
+                        {item.kind === 'game' ? <Gamepad2 className="size-3.5" /> : <Puzzle className="size-3.5" />}
+                      </span>
+                      <span className="shrink-0 rounded-full bg-white/20 px-2 py-0.5 text-[10px] font-bold backdrop-blur-xs">
+                        {item.grade}
+                      </span>
+                      <span className="truncate text-xs font-bold text-white/95">{item.unit}</span>
+                    </div>
+                    <span className="shrink-0 rounded bg-[#12204a]/80 px-1.5 py-0.5 text-[10px] font-extrabold tracking-wide text-[#f9f7f0] uppercase">
+                      {PROVIDER_LABELS[item.provider]}
+                    </span>
+                  </div>
+
+                  {/* Masaüstü (>= 768px): Orijinal Gradyan Kapak */}
+                  <div className={`relative hidden h-36 flex-col justify-between bg-gradient-to-br ${safeGradient} p-4 text-white md:flex`}>
                     <div className="flex items-center justify-between gap-2">
                       <span className="inline-flex items-center gap-1 rounded-full bg-white/20 px-2.5 py-0.5 text-xs font-bold backdrop-blur-xs">
                         {item.kind === 'game' ? <Gamepad2 className="size-3.5" aria-hidden /> : <Puzzle className="size-3.5" aria-hidden />}
@@ -246,36 +264,51 @@ export function ActivitiesPage() {
                   </div>
 
                   {/* Gövde */}
-                  <div className="flex flex-1 flex-col p-5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      {item.category && <CategoryTag name={item.category.name} color={item.category.color} />}
-                      <Badge tone="neutral">
+                  <div className="flex flex-1 flex-col p-3 md:p-5">
+                    <div className="flex flex-wrap items-center gap-1.5 md:gap-2">
+                      {item.category && (
+                        <CategoryTag
+                          name={item.category.name}
+                          color={item.category.color}
+                          className="max-md:text-[11px]"
+                        />
+                      )}
+                      <Badge tone="neutral" className="max-md:px-1.5 max-md:py-0 max-md:text-[11px]">
                         <Clock className="size-3" aria-hidden /> {item.duration_minutes} dk
                       </Badge>
                     </div>
 
-                    <h2 className="mt-3 text-lg leading-snug font-bold text-ink">{item.title}</h2>
-                    <p className="mt-2 line-clamp-3 flex-1 text-sm leading-relaxed text-muted">{item.description}</p>
+                    <h2 className="mt-1.5 line-clamp-2 text-[15px] leading-snug font-bold text-ink md:mt-3 md:line-clamp-none md:text-lg">
+                      {item.title}
+                    </h2>
+                    <p className="mt-1 line-clamp-2 flex-1 text-xs leading-snug text-muted md:mt-2 md:line-clamp-3 md:text-sm md:leading-relaxed">
+                      {item.description}
+                    </p>
 
-                    <div className="mt-4 flex items-center justify-between border-t border-line pt-3 text-xs text-muted">
+                    <div className="mt-2.5 flex items-center justify-between border-t border-line pt-2 text-[11px] text-muted md:mt-4 md:pt-3 md:text-xs">
                       {item.author?.id ? (
                         <Link
                           to={`/profil/${item.author.id}`}
-                          className="group inline-flex min-w-0 items-center gap-2 font-medium text-ink-soft transition hover:text-brand"
+                          className="group inline-flex min-w-0 items-center gap-1.5 font-medium text-ink-soft transition hover:text-brand md:gap-2"
                         >
                           <Avatar
                             name={item.author.full_name}
                             src={item.author.avatar_url}
                             size="sm"
-                            className="transition group-hover:opacity-85"
+                            className="transition group-hover:opacity-85 max-md:size-6 max-md:text-[10px]"
                           />
                           <span className="truncate group-hover:underline">
                             {item.author.full_name ?? 'Bi Ders!'}
                           </span>
                         </Link>
                       ) : (
-                        <span className="inline-flex min-w-0 items-center gap-2 font-medium text-ink-soft">
-                          <Avatar name={item.author?.full_name} src={item.author?.avatar_url} size="sm" />
+                        <span className="inline-flex min-w-0 items-center gap-1.5 font-medium text-ink-soft md:gap-2">
+                          <Avatar
+                            name={item.author?.full_name}
+                            src={item.author?.avatar_url}
+                            size="sm"
+                            className="max-md:size-6 max-md:text-[10px]"
+                          />
                           <span className="truncate">{item.author?.full_name ?? 'Bi Ders!'}</span>
                         </span>
                       )}
@@ -283,11 +316,11 @@ export function ActivitiesPage() {
                     </div>
 
                     <Button
-                      className="mt-4 w-full"
+                      className="mt-2.5 w-full max-md:h-8 max-md:text-xs md:mt-4"
                       variant="primary"
                       size="sm"
                       onClick={() => openPlayer(item)}
-                      icon={<Play className="size-4" aria-hidden />}
+                      icon={<Play className="size-3.5 md:size-4" aria-hidden />}
                     >
                       {item.kind === 'game' ? 'Oyunu Başlat' : 'Etkinliği Aç'}
                     </Button>

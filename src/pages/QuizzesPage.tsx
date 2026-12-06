@@ -109,7 +109,7 @@ export function QuizzesPage() {
         </div>
       </PageHeader>
 
-      <section className="container-page py-10">
+      <section className="container-page py-5 md:py-10">
         {quizzes.loading ? (
           <GridSkeleton count={6} />
         ) : quizzes.error ? (
@@ -128,15 +128,37 @@ export function QuizzesPage() {
             }
           />
         ) : (
-          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid gap-3 sm:grid-cols-2 md:gap-5 lg:grid-cols-3">
             {filteredQuizzes.map((q, index) => {
               const last = latestByQuiz.get(q.id)
               const gradient = QUIZ_GRADIENTS[index % QUIZ_GRADIENTS.length]!
               return (
-                <article key={q.id} className="card card-hover flex flex-col overflow-hidden">
+                <article key={q.id} className="card card-hover flex flex-col overflow-hidden max-md:rounded-xl">
+                  {/* Mobil (< 768px): İnce Kompakt Gradyan Üst Şerit */}
                   <Link
                     to={`/testler/${q.id}`}
-                    className={`flex h-28 flex-col justify-between bg-gradient-to-br ${gradient} p-4 text-white`}
+                    className={`flex items-center justify-between gap-2 bg-gradient-to-r ${gradient} px-3 py-2 text-white md:hidden`}
+                  >
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-white/20 backdrop-blur-xs" aria-hidden>
+                        <ClipboardCheck className="size-3.5" />
+                      </span>
+                      <span className="shrink-0 rounded-full bg-white/20 px-2 py-0.5 text-[10px] font-bold backdrop-blur-xs">
+                        {q.grade ?? 'Genel'}
+                      </span>
+                      <span className="truncate text-xs font-bold text-white/95">
+                        {q.category?.name ?? 'Online Test'}
+                      </span>
+                    </div>
+                    <span className="shrink-0 rounded bg-[#12204a]/80 px-1.5 py-0.5 text-[10px] font-extrabold text-[#f9f7f0]">
+                      {difficultyLabels[q.difficulty]}
+                    </span>
+                  </Link>
+
+                  {/* Masaüstü (>= 768px): Orijinal Gradyan Kapak */}
+                  <Link
+                    to={`/testler/${q.id}`}
+                    className={`hidden h-28 flex-col justify-between bg-gradient-to-br ${gradient} p-4 text-white md:flex`}
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="rounded-full bg-white/20 px-2.5 py-0.5 text-xs font-bold backdrop-blur-xs">
@@ -154,22 +176,36 @@ export function QuizzesPage() {
                     </div>
                   </Link>
 
-                  <div className="flex flex-1 flex-col p-5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      {q.category ? <CategoryTag name={q.category.name} color={q.category.color} /> : <span />}
+                  <div className="flex flex-1 flex-col p-3 md:p-5">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5 md:gap-2">
+                      {q.category ? (
+                        <CategoryTag
+                          name={q.category.name}
+                          color={q.category.color}
+                          className="max-md:text-[11px]"
+                        />
+                      ) : (
+                        <span />
+                      )}
                       {last && (
-                        <Badge tone="success">
+                        <Badge tone="success" className="max-md:px-1.5 max-md:py-0 max-md:text-[11px]">
                           <CheckCircle2 className="size-3" aria-hidden /> Son: {last.score}/{last.total}
                         </Badge>
                       )}
                     </div>
 
-                    <Link to={`/testler/${q.id}`} className="mt-2.5 block">
-                      <h2 className="text-lg leading-snug font-bold text-ink hover:text-brand">{q.title}</h2>
+                    <Link to={`/testler/${q.id}`} className="mt-1.5 block md:mt-2.5">
+                      <h2 className="line-clamp-2 text-[15px] leading-snug font-bold text-ink hover:text-brand md:line-clamp-none md:text-lg">
+                        {q.title}
+                      </h2>
                     </Link>
-                    {q.description && <p className="mt-2 flex-1 text-sm leading-relaxed text-muted">{q.description}</p>}
+                    {q.description && (
+                      <p className="mt-1 line-clamp-2 flex-1 text-xs leading-snug text-muted md:mt-2 md:line-clamp-none md:text-sm md:leading-relaxed">
+                        {q.description}
+                      </p>
+                    )}
 
-                    <div className="mt-4 flex flex-wrap items-center gap-3 text-xs font-semibold text-ink-soft">
+                    <div className="mt-2.5 flex flex-wrap items-center gap-2.5 text-[11px] font-semibold text-ink-soft md:mt-4 md:gap-3 md:text-xs">
                       <span className="inline-flex items-center gap-1">
                         <ClipboardCheck className="size-3.5 text-brand" aria-hidden /> {q.question_count ?? 0} soru
                       </span>
@@ -180,13 +216,13 @@ export function QuizzesPage() {
                       )}
                     </div>
 
-                    <div className="mt-5 border-t border-line pt-4">
+                    <div className="mt-2.5 border-t border-line pt-2.5 md:mt-5 md:pt-4">
                       <ButtonLink
                         to={`/testler/${q.id}`}
-                        className="w-full"
+                        className="w-full max-md:h-8 max-md:text-xs"
                         variant={last ? 'secondary' : 'primary'}
                         size="sm"
-                        icon={<Play className="size-4" aria-hidden />}
+                        icon={<Play className="size-3.5 md:size-4" aria-hidden />}
                       >
                         {last ? 'Tekrar Çöz' : 'Teste Başla'}
                       </ButtonLink>

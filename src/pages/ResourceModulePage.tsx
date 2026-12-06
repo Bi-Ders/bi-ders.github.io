@@ -328,9 +328,9 @@ export function ResourceModulePage({ module }: { module: ResourceModuleKey }) {
         </div>
       </PageHeader>
 
-      <section className="container-page py-10">
+      <section className="container-page py-5 md:py-10">
         {toast && (
-          <Alert tone="success" className="mb-6 flex items-center justify-between gap-3">
+          <Alert tone="success" className="mb-4 flex items-center justify-between gap-3 md:mb-6">
             <span>{toast}</span>
             <button
               type="button"
@@ -361,14 +361,32 @@ export function ResourceModulePage({ module }: { module: ResourceModuleKey }) {
             }
           />
         ) : (
-          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid gap-3 sm:grid-cols-2 md:gap-5 lg:grid-cols-3">
             {resources.data.items.map((item) => {
               const dlCount = Math.max(downloadCounts[item.id] ?? 0, item.download_count)
               const safeGradient = sanitizeCardGradient(item.gradient, modConfig.gradient)
               return (
-                <article key={item.id} className="card card-hover flex flex-col overflow-hidden">
-                  {/* Tailwind CSS Gradyan Kapak */}
-                  <div className={`relative flex h-36 flex-col justify-between bg-gradient-to-br ${safeGradient} p-4 text-white`}>
+                <article key={item.id} className="card card-hover flex flex-col overflow-hidden max-md:rounded-xl">
+                  {/* Mobil (< 768px): İnce Kompakt Gradyan Üst Şerit */}
+                  <div
+                    className={`flex items-center justify-between gap-2 bg-gradient-to-r ${safeGradient} px-3 py-2 text-white md:hidden`}
+                  >
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-white/20 backdrop-blur-xs" aria-hidden>
+                        <ModuleIcon name={modConfig.icon} className="size-3.5" />
+                      </span>
+                      <span className="shrink-0 rounded-full bg-white/20 px-2 py-0.5 text-[10px] font-bold backdrop-blur-xs">
+                        {item.grade}
+                      </span>
+                      <span className="truncate text-xs font-bold text-white/95">{item.unit}</span>
+                    </div>
+                    <span className="shrink-0 rounded bg-[#12204a]/80 px-1.5 py-0.5 text-[10px] font-extrabold tracking-wide text-[#f9f7f0] uppercase">
+                      {item.format}
+                    </span>
+                  </div>
+
+                  {/* Masaüstü (>= 768px): Orijinal Gradyan Kapak */}
+                  <div className={`relative hidden h-36 flex-col justify-between bg-gradient-to-br ${safeGradient} p-4 text-white md:flex`}>
                     <div className="flex items-center justify-between gap-2">
                       <span className="inline-flex items-center gap-1 rounded-full bg-white/20 px-2.5 py-0.5 text-xs font-bold backdrop-blur-xs">
                         {item.grade}
@@ -391,51 +409,69 @@ export function ResourceModulePage({ module }: { module: ResourceModuleKey }) {
                   </div>
 
                   {/* Kart İçeriği */}
-                  <div className="flex flex-1 flex-col p-5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      {item.category && <CategoryTag name={item.category.name} color={item.category.color} />}
-                      <Badge tone="neutral">
+                  <div className="flex flex-1 flex-col p-3 md:p-5">
+                    <div className="flex flex-wrap items-center gap-1.5 md:gap-2">
+                      {item.category && (
+                        <CategoryTag
+                          name={item.category.name}
+                          color={item.category.color}
+                          className="max-md:text-[11px]"
+                        />
+                      )}
+                      <Badge tone="neutral" className="max-md:px-1.5 max-md:py-0 max-md:text-[11px]">
                         <Layers className="size-3" aria-hidden /> {item.page_count} {meta.unitMetric}
                       </Badge>
-                      <Badge tone="neutral">{item.file_size}</Badge>
+                      <Badge tone="neutral" className="max-md:px-1.5 max-md:py-0 max-md:text-[11px]">
+                        {item.file_size}
+                      </Badge>
                     </div>
 
-                    <h2 className="mt-3 text-lg leading-snug font-bold text-ink">{item.title}</h2>
-                    <p className="mt-2 line-clamp-3 flex-1 text-sm leading-relaxed text-muted">{item.summary}</p>
+                    <h2 className="mt-1.5 line-clamp-2 text-[15px] leading-snug font-bold text-ink md:mt-3 md:line-clamp-none md:text-lg">
+                      {item.title}
+                    </h2>
+                    <p className="mt-1 line-clamp-2 flex-1 text-xs leading-snug text-muted md:mt-2 md:line-clamp-3 md:text-sm md:leading-relaxed">
+                      {item.summary}
+                    </p>
 
-                    <div className="mt-4 flex items-center justify-between border-t border-line pt-3 text-xs text-muted">
+                    <div className="mt-2.5 flex items-center justify-between border-t border-line pt-2 text-[11px] text-muted md:mt-4 md:pt-3 md:text-xs">
                       {item.author?.id ? (
                         <Link
                           to={`/profil/${item.author.id}`}
-                          className="group inline-flex min-w-0 items-center gap-2 font-medium text-ink-soft transition hover:text-brand"
+                          className="group inline-flex min-w-0 items-center gap-1.5 font-medium text-ink-soft transition hover:text-brand md:gap-2"
                         >
                           <Avatar
                             name={item.author.full_name}
                             src={item.author.avatar_url}
                             size="sm"
-                            className="transition group-hover:opacity-85"
+                            className="transition group-hover:opacity-85 max-md:size-6 max-md:text-[10px]"
                           />
                           <span className="truncate group-hover:underline">
                             {item.author.full_name ?? 'Bi Ders!'}
                           </span>
                         </Link>
                       ) : (
-                        <span className="inline-flex min-w-0 items-center gap-2 font-medium text-ink-soft">
-                          <Avatar name={item.author?.full_name} src={item.author?.avatar_url} size="sm" />
+                        <span className="inline-flex min-w-0 items-center gap-1.5 font-medium text-ink-soft md:gap-2">
+                          <Avatar
+                            name={item.author?.full_name}
+                            src={item.author?.avatar_url}
+                            size="sm"
+                            className="max-md:size-6 max-md:text-[10px]"
+                          />
                           <span className="truncate">{item.author?.full_name ?? 'Bi Ders!'}</span>
                         </span>
                       )}
                       <span className="inline-flex shrink-0 items-center gap-1 font-semibold">
-                        <Download className="size-3.5" aria-hidden /> {formatNumber(dlCount)}
+                        <Download className="size-3 md:size-3.5" aria-hidden /> {formatNumber(dlCount)}
                       </span>
                     </div>
 
-                    <div className="mt-4 grid grid-cols-2 gap-2.5">
+                    <div className="mt-2.5 grid grid-cols-2 gap-2 md:mt-4 md:gap-2.5">
                       <Button
                         variant="secondary"
                         size="sm"
                         onClick={() => setPreviewItem(item)}
-                        icon={<Eye className="size-4" aria-hidden />}
+                        icon={<Eye className="size-3.5 md:size-4" aria-hidden />}
+                        className="max-md:h-8 max-md:px-2.5 max-md:text-xs"
                       >
                         Önizle
                       </Button>
@@ -443,7 +479,8 @@ export function ResourceModulePage({ module }: { module: ResourceModuleKey }) {
                         variant="primary"
                         size="sm"
                         onClick={() => handleDownload(item)}
-                        icon={<Download className="size-4" aria-hidden />}
+                        icon={<Download className="size-3.5 md:size-4" aria-hidden />}
+                        className="max-md:h-8 max-md:px-2.5 max-md:text-xs"
                       >
                         İndir
                       </Button>

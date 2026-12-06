@@ -1350,10 +1350,10 @@ function AdminSectionPopover({
           id={menuId}
           role="listbox"
           aria-label="Yönetim paneli bölümleri"
-          className="absolute top-full left-0 z-30 mt-2 w-full max-w-[calc(100vw-2rem)] origin-top-left animate-pop-in overflow-hidden rounded-2xl border border-line-strong bg-card p-1.5 shadow-[var(--shadow-pop)] sm:w-[400px] dark:border-line-strong dark:bg-[#192b5e] dark:ring-1 dark:ring-white/10"
+          className="absolute top-full left-0 z-30 mt-1.5 w-full max-w-[calc(100vw-2rem)] origin-top-left animate-pop-in overflow-hidden rounded-2xl border border-line-strong bg-card p-1 shadow-[var(--shadow-pop)] sm:w-[400px] md:mt-2 md:p-1.5 dark:border-line-strong dark:bg-[#192b5e] dark:ring-1 dark:ring-white/10"
         >
-          <div className="max-h-[70dvh] overflow-y-auto overscroll-contain py-0.5">
-            <p className="px-3 pt-1.5 pb-1 text-[11px] font-extrabold tracking-wider text-muted uppercase">
+          <div className="max-h-[55vh] overflow-y-auto overscroll-contain py-0.5">
+            <p className="px-3 pt-1 pb-0.5 text-[10px] font-extrabold tracking-wider text-muted uppercase md:pt-1.5 md:pb-1 md:text-[11px]">
               İçerik Ekleme &amp; Modüller
             </p>
             {contentGroup.map((item) => (
@@ -1367,8 +1367,8 @@ function AdminSectionPopover({
 
             {moderationGroup.length > 0 && (
               <>
-                <div className="my-1.5 border-t border-line" role="separator" />
-                <p className="px-3 pt-1 pb-1 text-[11px] font-extrabold tracking-wider text-muted uppercase">
+                <div className="my-1 border-t border-line md:my-1.5" role="separator" />
+                <p className="px-3 pt-1 pb-0.5 text-[10px] font-extrabold tracking-wider text-muted uppercase md:pb-1 md:text-[11px]">
                   Üye Yönetimi &amp; Moderasyon
                 </p>
                 {moderationGroup.map((item) => (
@@ -1404,16 +1404,16 @@ function SectionOptionRow({
       aria-selected={selected}
       onClick={onSelect}
       className={cn(
-        'flex w-full items-center justify-between gap-2.5 rounded-xl px-3 py-2.5 text-left transition',
+        'flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left transition md:gap-2.5 md:py-2.5',
         selected
           ? 'bg-brand-soft text-brand-dark dark:bg-sun/18 dark:text-sun'
           : 'text-ink hover:bg-paper-deep dark:text-ink dark:hover:bg-[#0d1838]',
       )}
     >
-      <span className="flex min-w-0 items-center gap-2.5">
+      <span className="flex min-w-0 items-center gap-2 md:gap-2.5">
         <span
           className={cn(
-            'grid size-8 shrink-0 place-items-center rounded-lg',
+            'grid size-7 shrink-0 place-items-center rounded-lg md:size-8',
             selected
               ? 'bg-brand text-white dark:bg-sun dark:text-[#12204a]'
               : 'bg-paper-deep text-ink-soft dark:bg-[#12204a] dark:text-ink-soft',
@@ -1422,10 +1422,10 @@ function SectionOptionRow({
           {item.icon}
         </span>
         <span className="min-w-0">
-          <span className={cn('block truncate text-sm', selected ? 'font-extrabold' : 'font-semibold')}>
+          <span className={cn('block truncate text-[13px] md:text-sm', selected ? 'font-extrabold' : 'font-semibold')}>
             {item.label}
           </span>
-          <span className="block truncate text-xs text-muted">{item.subtitle}</span>
+          <span className="hidden truncate text-xs text-muted md:block">{item.subtitle}</span>
         </span>
       </span>
 
