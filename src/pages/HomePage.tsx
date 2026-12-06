@@ -1,21 +1,43 @@
 import { Link } from 'react-router-dom'
-import { ArrowRight, BookOpen, CheckCircle2, ClipboardCheck, Eye, MessageSquare, Sparkles } from 'lucide-react'
-import heroImg from '../assets/hero.webp'
+import {
+  ArrowRight,
+  BookOpen,
+  CheckCircle2,
+  ClipboardCheck,
+  Clock,
+  Eye,
+  Layers,
+  MessageSquare,
+  NotebookText,
+  Sparkles,
+} from 'lucide-react'
 import { siteConfig } from '../config/site'
 import { useAuth } from '../context/AuthContext'
 import { useAsync, usePageMeta } from '../hooks'
 import { getBooks, getCategories, getContents, getForumTopics, getQuizzes } from '../services/api'
-import { cn, contentTypeLabels, difficultyLabels, formatNumber, formatPrice, timeAgo } from '../lib/utils'
+import {
+  cn,
+  contentTypeLabels,
+  difficultyLabels,
+  formatNumber,
+  formatPrice,
+  formatStudyDuration,
+  getEffectiveStreak,
+  getIstanbulDateKey,
+  getStreakStageLabel,
+  timeAgo,
+} from '../lib/utils'
 import { BookCover } from '../components/books/BookCover'
 import { SearchBar } from '../components/layout/SearchBar'
 import { ModuleIcon } from '../components/modules/ModuleIcon'
 import { Button, ButtonLink } from '../components/ui/Button'
 import { Avatar, Badge, CategoryTag } from '../components/ui/Display'
 import { EmptyState, ErrorState, GridSkeleton, RowSkeleton, Skeleton } from '../components/ui/Feedback'
+import { StreakFlame } from '../components/ui/StreakFlame'
 
 export function HomePage() {
   usePageMeta('', siteConfig.description)
-  const { user, openAuth } = useAuth()
+  const { user, profile, openAuth } = useAuth()
 
   const categories = useAsync(() => getCategories(), [])
   const contents = useAsync(() => getContents({ limit: 3 }), [])
@@ -27,23 +49,23 @@ export function HomePage() {
     <div>
       {/* Hero */}
       <section className="border-b border-line bg-paper-deep/50">
-        <div className="container-page grid items-center gap-10 py-10 sm:py-14 lg:grid-cols-12 lg:py-16">
+        <div className="container-page grid items-center gap-8 py-7 sm:py-11 lg:grid-cols-12 lg:gap-10 lg:py-16">
           <div className="relative z-20 animate-fade-up lg:col-span-7">
-            <h1 className="text-4xl leading-[1.08] font-extrabold sm:text-5xl lg:text-[54px]">
+            <h1 className="text-3xl leading-[1.1] font-extrabold sm:text-5xl lg:text-[54px] lg:leading-[1.08]">
               Öğrenmenin en kısa yolu: <span className="marker">Bi Ders!</span>
             </h1>
-            <p className="mt-5 max-w-xl text-lg leading-relaxed text-ink-soft">
+            <p className="mt-3.5 max-w-xl text-base leading-relaxed text-ink-soft sm:mt-5 sm:text-lg">
               Ders notları, konu tarama testleri, ücretsiz kaynak kitaplar ve takıldığın soruları birlikte çözeceğin öğrenci forumu tek yerde.
             </p>
 
             <SearchBar
               id="hero-search"
               size="lg"
-              className="mt-7 max-w-xl"
-              placeholder="Paragraf, üslü ifadeler, fen bilimleri, LGS ara…"
+              className="mt-5 max-w-xl sm:mt-7"
+              placeholder="Konu, test veya kitap ara..."
             />
 
-            <div className="mt-6 flex flex-row items-center gap-2.5 sm:gap-3">
+            <div className="mt-4 flex flex-row items-center gap-2.5 sm:mt-6 sm:gap-3">
               <ButtonLink
                 to="/dersler"
                 size="lg"
@@ -75,20 +97,14 @@ export function HomePage() {
             </div>
           </div>
 
-          <div className="lg:col-span-5">
-            <div className="overflow-hidden rounded-3xl border border-line bg-[#faf7f0] p-3 shadow-[var(--shadow-pop)] dark:border-white/15 dark:bg-[#f4efe3]">
-              <img
-                src={heroImg}
-                alt="Ders kitapları, açık matematik defteri ve öğrenci forumunu temsil eden illüstrasyon"
-                className="aspect-[4/3] w-full rounded-2xl object-cover dark:brightness-95"
-              />
-            </div>
+          <div className="hidden lg:col-span-5 lg:block">
+            <HeroOverviewCard isLoggedIn={Boolean(user)} profile={profile} />
           </div>
         </div>
       </section>
 
       {/* 8 Ana Eğitim Modülü */}
-      <section aria-labelledby="sec-modules" className="container-page pt-10 sm:pt-14">
+      <section aria-labelledby="sec-modules" className="container-page pt-8 sm:pt-12 lg:pt-14">
         <div className="flex flex-wrap items-end justify-between gap-3 sm:gap-4">
           <div>
             <p className="eyebrow">8 Eğitim Modülü</p>
@@ -416,5 +432,170 @@ export function HomePage() {
         </div>
       </section>
     </div>
+  )
+}
+
+function HeroOverviewCard({
+  isLoggedIn,
+  profile,
+}: {
+  isLoggedIn: boolean
+  profile: ReturnType<typeof useAuth>['profile']
+}) {
+  if (isLoggedIn) {
+    const currentStreak = getEffectiveStreak(profile)
+    const todayKey = getIstanbulDateKey()
+    const completedToday = profile?.last_streak_date?.slice(0, 10) === todayKey
+    const todaySeconds =
+      profile?.daily_study_date?.slice(0, 10) === todayKey ? Math.max(0, profile.daily_study_seconds ?? 0) : 0
+    const remainingMinutes = Math.max(1, Math.ceil((300 - todaySeconds) / 60))
+    const displayName = profile?.username?.trim() || profile?.full_name?.trim() || 'Öğrenci'
+
+    return (
+      <aside
+        aria-label="Hızlı bakış"
+        className="animate-fade-up rounded-3xl border border-line-strong/80 bg-card/80 p-6 shadow-[var(--shadow-card)] backdrop-blur-md dark:border-white/12 dark:bg-[#192b5e]/70"
+      >
+        <div className="flex items-center justify-between gap-3 border-b border-line pb-4">
+          <div className="min-w-0">
+            <p className="eyebrow">Hızlı Bakış</p>
+            <p className="mt-0.5 truncate font-display text-lg font-extrabold text-ink">
+              Hoş geldin, {displayName}
+            </p>
+          </div>
+          <span className="shrink-0 rounded-full border border-line-strong bg-paper-deep/80 px-3 py-1 text-xs font-bold text-ink-soft dark:bg-[#0d1838]/80">
+            {getStreakStageLabel(currentStreak)}
+          </span>
+        </div>
+
+        <div className="mt-4 grid grid-cols-2 gap-3">
+          <div className="flex items-center gap-3 rounded-2xl border border-line bg-paper/75 p-3.5 dark:bg-[#0d1838]/75">
+            <StreakFlame days={currentStreak} size="md" />
+            <div className="min-w-0">
+              <p className="text-[11px] font-bold tracking-wide text-muted uppercase">Günlük Seri</p>
+              <p className="font-display text-xl leading-tight font-extrabold text-ink">{currentStreak} gün</p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3 rounded-2xl border border-line bg-paper/75 p-3.5 dark:bg-[#0d1838]/75">
+            <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-brand-soft text-brand dark:bg-sun/15 dark:text-sun">
+              <Clock className="size-5" aria-hidden />
+            </span>
+            <div className="min-w-0">
+              <p className="text-[11px] font-bold tracking-wide text-muted uppercase">Çalışma Süresi</p>
+              <p className="truncate font-display text-xl leading-tight font-extrabold text-ink">
+                {formatStudyDuration(profile?.study_seconds)}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <p className="mt-3 rounded-xl border border-line bg-paper-deep/65 px-3.5 py-2 text-xs leading-relaxed text-ink-soft dark:bg-[#0d1838]/65">
+          {completedToday
+            ? 'Bugünkü çalışma hedefin tamamlandı. Hızlı kısayollarla pratik yapmaya devam edebilirsin.'
+            : `Serini korumak için bugün ${remainingMinutes} dk daha çalışabilir veya 1 online test çözebilirsin.`}
+        </p>
+
+        <div className="mt-4 grid grid-cols-3 gap-2">
+          <Link
+            to="/testler"
+            className="group flex flex-col items-start gap-1.5 rounded-xl border border-line bg-card/90 p-3 transition hover:border-line-strong dark:bg-[#12204a]/75 dark:hover:border-sun/50"
+          >
+            <ClipboardCheck className="size-4 text-brand dark:text-sun" aria-hidden />
+            <span className="text-xs font-bold text-ink group-hover:text-brand dark:group-hover:text-sun">
+              Test Çöz
+            </span>
+          </Link>
+          <Link
+            to="/ders-notlari"
+            className="group flex flex-col items-start gap-1.5 rounded-xl border border-line bg-card/90 p-3 transition hover:border-line-strong dark:bg-[#12204a]/75 dark:hover:border-sun/50"
+          >
+            <NotebookText className="size-4 text-brand dark:text-sun" aria-hidden />
+            <span className="text-xs font-bold text-ink group-hover:text-brand dark:group-hover:text-sun">
+              Ders Notları
+            </span>
+          </Link>
+          <Link
+            to="/forum"
+            className="group flex flex-col items-start gap-1.5 rounded-xl border border-line bg-card/90 p-3 transition hover:border-line-strong dark:bg-[#12204a]/75 dark:hover:border-sun/50"
+          >
+            <MessageSquare className="size-4 text-brand dark:text-sun" aria-hidden />
+            <span className="text-xs font-bold text-ink group-hover:text-brand dark:group-hover:text-sun">
+              Soru Sor
+            </span>
+          </Link>
+        </div>
+      </aside>
+    )
+  }
+
+  return (
+    <aside
+      aria-label="Platform özeti"
+      className="animate-fade-up rounded-3xl border border-line-strong/80 bg-card/80 p-6 shadow-[var(--shadow-card)] backdrop-blur-md dark:border-white/12 dark:bg-[#192b5e]/70"
+    >
+      <div className="flex items-center justify-between gap-3 border-b border-line pb-4">
+        <div>
+          <p className="eyebrow">Platform Özeti</p>
+          <h2 className="mt-0.5 font-display text-lg font-extrabold text-ink">
+            Tek çatı altında ücretsiz öğrenme
+          </h2>
+        </div>
+        <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line-strong bg-paper-deep/80 px-3 py-1 text-xs font-bold text-ink-soft dark:bg-[#0d1838]/80">
+          <Layers className="size-3.5 text-brand dark:text-sun" aria-hidden />
+          8 Modül
+        </span>
+      </div>
+
+      <div className="mt-4 space-y-2.5">
+        <Link
+          to="/ders-notlari"
+          className="group flex items-center gap-3.5 rounded-2xl border border-line bg-paper/75 p-3.5 transition hover:border-line-strong dark:bg-[#0d1838]/75 dark:hover:border-sun/45"
+        >
+          <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-brand-soft text-brand dark:bg-sun/15 dark:text-sun">
+            <NotebookText className="size-5" aria-hidden />
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-extrabold text-ink group-hover:text-brand dark:group-hover:text-sun">
+              Ders Notları &amp; Sunular
+            </p>
+            <p className="truncate text-xs text-muted">Ünite özetleri, kavram haritaları ve ders slaytları</p>
+          </div>
+          <ArrowRight className="size-4 shrink-0 text-muted transition-transform group-hover:translate-x-0.5" aria-hidden />
+        </Link>
+
+        <Link
+          to="/testler"
+          className="group flex items-center gap-3.5 rounded-2xl border border-line bg-paper/75 p-3.5 transition hover:border-line-strong dark:bg-[#0d1838]/75 dark:hover:border-sun/45"
+        >
+          <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-brand-soft text-brand dark:bg-sun/15 dark:text-sun">
+            <ClipboardCheck className="size-5" aria-hidden />
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-extrabold text-ink group-hover:text-brand dark:group-hover:text-sun">
+              Online Test &amp; Denemeler
+            </p>
+            <p className="truncate text-xs text-muted">Süreli çoktan seçmeli test motoru ve yazılı soruları</p>
+          </div>
+          <ArrowRight className="size-4 shrink-0 text-muted transition-transform group-hover:translate-x-0.5" aria-hidden />
+        </Link>
+
+        <Link
+          to="/forum"
+          className="group flex items-center gap-3.5 rounded-2xl border border-line bg-paper/75 p-3.5 transition hover:border-line-strong dark:bg-[#0d1838]/75 dark:hover:border-sun/45"
+        >
+          <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-brand-soft text-brand dark:bg-sun/15 dark:text-sun">
+            <MessageSquare className="size-5" aria-hidden />
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-extrabold text-ink group-hover:text-brand dark:group-hover:text-sun">
+              Öğrenci Forumu
+            </p>
+            <p className="truncate text-xs text-muted">Takıldığın soruları paylaş, akranların ve öğretmenlerle çöz</p>
+          </div>
+          <ArrowRight className="size-4 shrink-0 text-muted transition-transform group-hover:translate-x-0.5" aria-hidden />
+        </Link>
+      </div>
+    </aside>
   )
 }

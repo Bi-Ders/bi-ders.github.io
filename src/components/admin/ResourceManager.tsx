@@ -51,7 +51,7 @@ const TARGET_OPTIONS: Array<{ value: TargetOption; label: string; route: string;
   { value: 'yazililar', label: 'Yazılılar', route: '/yazililar', hint: 'Dönemlik yazılı ve cevap anahtarları' },
   { value: 'sinavlar', label: 'Sınavlar', route: '/sinavlar', hint: 'LGS ve ortaokul deneme kitapçıkları' },
   { value: 'evraklar', label: 'Evraklar', route: '/evraklar', hint: 'Yıllık plan, zümre ve BEP formları' },
-  { value: 'lesson', label: 'Konu Anlatımı (/dersler)', route: '/dersler', hint: 'Makale ve konu anlatımı sayfası' },
+  { value: 'lesson', label: 'Konu Anlatımı', route: '/dersler', hint: 'Makale ve konu anlatımı sayfası' },
 ]
 
 const GRADE_SUGGESTIONS = [
@@ -266,39 +266,39 @@ export function ResourceManager({
     listFilter === 'all' || listFilter === 'lesson' ? (lessons.data ?? []) : []
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-5 md:space-y-8">
       {/* İçerik / Doküman Ekleme Formu */}
-      <form onSubmit={handleSubmit} className="card space-y-5 p-4 sm:p-7">
+      <form onSubmit={handleSubmit} className="card space-y-4 p-3.5 sm:p-5 md:space-y-5 md:p-7">
         <div>
-          <p className="eyebrow">Yeni Materyal Ekle</p>
-          <h2 className="mt-1 text-xl font-extrabold text-ink">
+          <p className="eyebrow text-[11px] md:text-xs">Yeni Materyal Ekle</p>
+          <h2 className="mt-0.5 text-lg leading-snug font-extrabold text-ink md:mt-1 md:text-xl">
             Ders Notu, Sunu, Yazılı, Sınav veya Evrak Yayınla
           </h2>
-          <p className="mt-1 text-sm text-muted">
+          <p className="mt-1 text-xs leading-relaxed text-muted md:text-sm">
             Eklenen materyal seçtiğin modül sayfasında anında listelenir; dosya yükleyebilir veya harici PDF/Drive bağlantısı ekleyebilirsin.
           </p>
         </div>
 
         {/* Hedef Modül Seçimi */}
         <div>
-          <span className="label">Hedef Modül</span>
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+          <span className="label text-xs md:text-sm">Hedef Modül</span>
+          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 sm:gap-2 lg:grid-cols-6">
             {TARGET_OPTIONS.map((opt) => (
               <button
                 key={opt.value}
                 type="button"
                 onClick={() => setTarget(opt.value)}
                 className={cn(
-                  'rounded-xl border px-3 py-2.5 text-left transition',
+                  'rounded-xl border px-2.5 py-1.5 text-left transition md:px-3 md:py-2',
                   target === opt.value
                     ? 'border-ink bg-ink text-paper shadow-xs dark:border-sun dark:bg-sun dark:text-[#12204a]'
                     : 'border-line-strong bg-card text-ink-soft hover:border-ink hover:text-ink dark:hover:border-sun/60',
                 )}
               >
-                <span className="block text-xs font-extrabold">{opt.label}</span>
+                <span className="block truncate text-xs leading-snug font-bold">{opt.label}</span>
                 <span
                   className={cn(
-                    'mt-0.5 block truncate text-[11px]',
+                    'block truncate text-[10px] leading-tight',
                     target === opt.value ? 'text-paper/75 dark:text-[#12204a]/75' : 'text-muted',
                   )}
                 >

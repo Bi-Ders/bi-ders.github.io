@@ -300,15 +300,15 @@ export function BookManager({
   const providerInfo = externalUrl.trim() ? detectPaymentProvider(externalUrl) : null
 
   return (
-    <div className="space-y-8">
-      <form ref={formTopRef} onSubmit={handleSubmit} className="card p-4 sm:p-7">
-        <div className="flex flex-wrap items-start justify-between gap-3">
+    <div className="space-y-5 md:space-y-8">
+      <form ref={formTopRef} onSubmit={handleSubmit} className="card p-3.5 sm:p-5 md:p-7">
+        <div className="flex flex-wrap items-start justify-between gap-2.5 sm:gap-3">
           <div>
-            <p className="eyebrow">Kitap Mağazası (/kitaplar)</p>
-            <h2 className="mt-1 text-xl font-extrabold text-ink">
+            <p className="eyebrow text-[11px] md:text-xs">Kitap Mağazası (/kitaplar)</p>
+            <h2 className="mt-0.5 text-lg leading-snug font-extrabold text-ink md:mt-1 md:text-xl">
               {editingId ? 'Kitap Bilgilerini Düzenle' : 'Yeni Kitap Ekle'}
             </h2>
-            <p className="mt-1 text-sm text-muted">
+            <p className="mt-1 text-xs leading-relaxed text-muted md:text-sm">
               Kapak görseli URL’si boş bırakılırsa sitenin temasına uyumlu otomatik kapak üretilir; dilersen bilgisayarından kapak görseli ve örnek PDF yükleyebilirsin.
             </p>
           </div>
@@ -320,7 +320,7 @@ export function BookManager({
           )}
         </div>
 
-        <div className="mt-6 grid gap-7 lg:grid-cols-12">
+        <div className="mt-4 grid gap-5 md:mt-6 md:gap-7 lg:grid-cols-12">
           {/* Sol: Form Alanları */}
           <div className="space-y-4 lg:col-span-8">
             <div className="grid gap-4 sm:grid-cols-2">

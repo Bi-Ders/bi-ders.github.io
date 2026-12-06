@@ -52,7 +52,7 @@ import { ActivityManager } from '../components/admin/ActivityManager'
 import { QuizManager } from '../components/admin/QuizManager'
 import { BookManager } from '../components/admin/BookManager'
 import { ContentGuide } from '../components/admin/ContentGuide'
-import { Avatar, Badge, Chip, PageHeader, RoleBadge } from '../components/ui/Display'
+import { Avatar, Badge, Chip, RoleBadge } from '../components/ui/Display'
 import { Button } from '../components/ui/Button'
 import { Alert, EmptyState, ErrorState, RowSkeleton, Skeleton } from '../components/ui/Feedback'
 
@@ -471,70 +471,81 @@ export function AdminPage() {
 
   return (
     <div className="overflow-x-clip">
-      <PageHeader
-        eyebrow={
-          isDemo
-            ? 'Yönetim Paneli · Demo Modu (localStorage Kalıcı)'
-            : 'Yönetim Paneli · Supabase + Cloudflare R2 Canlı'
-        }
-        title="İçerik, modül ve mağaza yönetimi"
-        description={
-          isAdmin
-            ? 'Ders notları, sunular, yazılılar, evraklar, iframe oyun/etkinlikler, online testler, kitap mağazası ve üye moderasyonunu tek yerden yönet.'
-            : 'Öğretmen hesabınla ders notları, sunular, etkinlikler, online testler ve kitap kayıtları oluşturabilirsin.'
-        }
-        actions={
-          tab !== 'guide' ? (
-            <Button
-              type="button"
-              variant="sun"
-              size="sm"
-              onClick={() => setTab('guide')}
-              icon={<Compass className="size-4" aria-hidden />}
-            >
-              İçerik Ekleme Rehberi
-            </Button>
-          ) : undefined
-        }
-      >
-        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3 lg:grid-cols-6">
-          {stats.loading ? (
-            Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-20 rounded-2xl" />)
-          ) : stats.data ? (
-            <>
-              <StatTile icon={<BookOpen className="size-4" />} label="Doküman & Ders" value={stats.data.contents} />
-              <StatTile icon={<Gamepad2 className="size-4" />} label="Oyun & Etkinlik" value={stats.data.activities} />
-              <StatTile icon={<ClipboardCheck className="size-4" />} label="Online Test" value={stats.data.quizzes} />
-              <StatTile icon={<BookMarked className="size-4" />} label="Kitaplar" value={stats.data.books} />
-              <StatTile icon={<Users className="size-4" />} label="Üyeler" value={stats.data.users} />
-              {isAdmin && openReportCount > 0 ? (
-                <StatTile
-                  icon={<Flag className="size-4" />}
-                  label="Açık Rapor"
-                  value={openReportCount}
-                  highlight
-                />
-              ) : (
-                <StatTile
-                  icon={<Mail className="size-4" />}
-                  label="Yeni Mesaj"
-                  value={stats.data.newMessages}
-                  highlight={stats.data.newMessages > 0}
-                />
-              )}
-            </>
-          ) : null}
-        </div>
+      <header className="relative z-20 border-b border-line bg-paper-deep/60">
+        <div className="container-page py-3.5 sm:py-6 md:py-9">
+          <div className="flex items-start justify-between gap-2.5 sm:items-end sm:gap-4">
+            <div className="min-w-0 max-w-2xl">
+              <p className="eyebrow text-[10px] sm:text-xs">
+                {isDemo
+                  ? 'Yönetim Paneli · Demo Modu'
+                  : 'Yönetim Paneli · Supabase + R2 Canlı'}
+              </p>
+              <h1 className="mt-0.5 text-lg leading-snug font-extrabold break-words text-ink sm:text-2xl md:text-3xl">
+                İçerik, modül ve mağaza yönetimi
+              </h1>
+              <p className="mt-1.5 hidden text-sm leading-relaxed text-muted md:block">
+                {isAdmin
+                  ? 'Ders notları, sunular, yazılılar, evraklar, iframe oyun/etkinlikler, online testler, kitap mağazası ve üye moderasyonunu tek yerden yönet.'
+                  : 'Öğretmen hesabınla ders notları, sunular, etkinlikler, online testler ve kitap kayıtları oluşturabilirsin.'}
+              </p>
+            </div>
 
-        {/* Kalabalık sekme çubuğu yerine butona yapışık (anchored) bölüm geçiş menüsü */}
-        <div className="mt-5 sm:mt-6">
-          <AdminSectionPopover sections={sections} value={tab} onChange={setTab} />
-        </div>
-      </PageHeader>
+            {tab !== 'guide' && (
+              <Button
+                type="button"
+                variant="sun"
+                size="sm"
+                onClick={() => setTab('guide')}
+                icon={<Compass className="size-3.5 sm:size-4" aria-hidden />}
+                className="shrink-0 max-sm:h-8 max-sm:px-2.5 max-sm:text-xs"
+              >
+                <span className="sm:hidden">Rehber</span>
+                <span className="hidden sm:inline">İçerik Ekleme Rehberi</span>
+              </Button>
+            )}
+          </div>
 
-      <section className="container-page py-8 sm:py-10">
+          <div className="mt-3 grid grid-cols-3 gap-1.5 sm:mt-5 sm:gap-2.5 lg:grid-cols-6">
+            {stats.loading ? (
+              Array.from({ length: 6 }, (_, i) => (
+                <Skeleton key={i} className="h-12 rounded-xl md:h-20 md:rounded-2xl" />
+              ))
+            ) : stats.data ? (
+              <>
+                <StatTile icon={<BookOpen className="size-4" />} label="Doküman & Ders" value={stats.data.contents} />
+                <StatTile icon={<Gamepad2 className="size-4" />} label="Oyun & Etkinlik" value={stats.data.activities} />
+                <StatTile icon={<ClipboardCheck className="size-4" />} label="Online Test" value={stats.data.quizzes} />
+                <StatTile icon={<BookMarked className="size-4" />} label="Kitaplar" value={stats.data.books} />
+                <StatTile icon={<Users className="size-4" />} label="Üyeler" value={stats.data.users} />
+                {isAdmin && openReportCount > 0 ? (
+                  <StatTile
+                    icon={<Flag className="size-4" />}
+                    label="Açık Rapor"
+                    value={openReportCount}
+                    highlight
+                  />
+                ) : (
+                  <StatTile
+                    icon={<Mail className="size-4" />}
+                    label="Yeni Mesaj"
+                    value={stats.data.newMessages}
+                    highlight={stats.data.newMessages > 0}
+                  />
+                )}
+              </>
+            ) : null}
+          </div>
+
+          {/* Butona yapışık (anchored) bölüm geçiş menüsü */}
+          <div className="mt-2.5 sm:mt-4 md:mt-5">
+            <AdminSectionPopover sections={sections} value={tab} onChange={setTab} />
+          </div>
+        </div>
+      </header>
+
+      <section className="container-page py-4 sm:py-6 md:py-9">
         {feedback && (
-          <Alert tone={feedback.startsWith('Hata:') ? 'error' : 'success'} className="mb-6">
+          <Alert tone={feedback.startsWith('Hata:') ? 'error' : 'success'} className="mb-4 md:mb-6">
             {feedback}
           </Alert>
         )}
@@ -1287,21 +1298,21 @@ function AdminSectionPopover({
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
         className={cn(
-          'flex min-h-12 w-full items-center justify-between gap-3 rounded-2xl border px-3.5 py-2.5 text-left transition select-none sm:min-w-[340px] sm:px-4',
+          'flex min-h-11 w-full items-center justify-between gap-2.5 rounded-xl border px-3 py-2 text-left transition select-none sm:min-w-[340px] md:min-h-12 md:gap-3 md:rounded-2xl md:px-4 md:py-2.5',
           open
             ? 'border-brand bg-card shadow-[0_0_0_4px_rgb(47_85_212/0.15)] dark:border-sun dark:bg-[#192b5e] dark:shadow-[0_0_0_4px_rgb(245_184_46/0.2)]'
             : 'border-line-strong bg-card hover:border-ink dark:bg-[#0d1838] dark:hover:border-sun/65 dark:hover:bg-[#192b5e]',
         )}
       >
-        <span className="flex min-w-0 items-center gap-3">
-          <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-ink text-paper dark:bg-sun dark:text-[#12204a]">
+        <span className="flex min-w-0 items-center gap-2.5 md:gap-3">
+          <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-ink text-paper md:size-9 md:rounded-xl dark:bg-sun dark:text-[#12204a]">
             {active.icon}
           </span>
           <span className="min-w-0">
-            <span className="block text-[11px] font-extrabold tracking-wider text-muted uppercase">
+            <span className="block text-[10px] font-extrabold tracking-wider text-muted uppercase md:text-[11px]">
               Yönetim Bölümü
             </span>
-            <span className="block truncate text-sm font-extrabold text-ink sm:text-[15px]">
+            <span className="block truncate text-[13px] font-extrabold text-ink sm:text-[15px]">
               {active.label}
             </span>
           </span>
@@ -1682,14 +1693,23 @@ function DeleteUserModal({
 
 function StatTile({ icon, label, value, highlight }: { icon: React.ReactNode; label: string; value: number; highlight?: boolean }) {
   return (
-    <div className={`min-w-0 rounded-2xl border p-3.5 sm:p-4 ${highlight ? 'border-ink bg-sun-soft dark:border-sun/60 dark:bg-[#1e3168]' : 'border-line bg-card'}`}>
-      <div className="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-muted sm:gap-2">
-        <span className="shrink-0 text-brand dark:text-sun" aria-hidden>
+    <div
+      className={cn(
+        'min-w-0 rounded-xl border px-2.5 py-2 md:rounded-2xl md:p-3.5',
+        highlight
+          ? 'border-ink bg-sun-soft dark:border-sun/60 dark:bg-[#1e3168]'
+          : 'border-line bg-card',
+      )}
+    >
+      <div className="flex min-w-0 items-center gap-1 text-[11px] font-semibold text-muted md:gap-1.5 md:text-xs">
+        <span className="shrink-0 text-brand dark:text-sun [&_svg]:size-3.5 md:[&_svg]:size-4" aria-hidden>
           {icon}
         </span>
         <span className="truncate">{label}</span>
       </div>
-      <p className="mt-1 font-display text-xl font-extrabold text-ink sm:text-2xl">{value}</p>
+      <p className="mt-0.5 font-display text-base leading-tight font-extrabold tabular-nums text-ink md:mt-1 md:text-2xl">
+        {value}
+      </p>
     </div>
   )
 }

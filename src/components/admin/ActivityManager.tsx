@@ -143,36 +143,38 @@ export function ActivityManager({
   }
 
   return (
-    <div className="space-y-8">
-      <form onSubmit={handleSubmit} className="card space-y-5 p-4 sm:p-7">
+    <div className="space-y-5 md:space-y-8">
+      <form onSubmit={handleSubmit} className="card space-y-4 p-3.5 sm:p-5 md:space-y-5 md:p-7">
         <div>
-          <p className="eyebrow">Oyun &amp; Etkinlikler (/etkinlikler)</p>
-          <h2 className="mt-1 text-xl font-extrabold text-ink">Iframe Etkinlik veya Eğitsel Oyun Ekle</h2>
-          <p className="mt-1 text-sm text-muted">
+          <p className="eyebrow text-[11px] md:text-xs">Oyun &amp; Etkinlikler (/etkinlikler)</p>
+          <h2 className="mt-0.5 text-lg leading-snug font-extrabold text-ink md:mt-1 md:text-xl">
+            Iframe Etkinlik veya Eğitsel Oyun Ekle
+          </h2>
+          <p className="mt-1 text-xs leading-relaxed text-muted md:text-sm">
             Wordwall, H5P, LearningApps, PhET, GeoGebra veya Genially iframe kodlarını güvenli sandbox içinde yayınla.
           </p>
         </div>
 
         {/* Tür Seçimi: Eğitsel Oyun vs İnteraktif Etkinlik */}
         <div>
-          <span className="label">İçerik Türü *</span>
-          <div className="grid gap-3 sm:grid-cols-2">
+          <span className="label text-xs md:text-sm">İçerik Türü *</span>
+          <div className="grid gap-2 sm:grid-cols-2 sm:gap-3">
             <button
               type="button"
               onClick={() => setKind('game')}
               className={cn(
-                'flex items-start gap-3 rounded-2xl border-2 p-4 text-left transition',
+                'flex items-start gap-2.5 rounded-xl border p-3 text-left transition md:gap-3 md:rounded-2xl md:border-2 md:p-4',
                 kind === 'game'
                   ? 'border-ink bg-sun-soft text-ink shadow-[0_2px_0_0_var(--color-ink)] dark:border-sun/60 dark:shadow-none'
                   : 'border-line bg-card text-ink-soft hover:border-ink dark:hover:border-sun/60',
               )}
             >
-              <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-ink text-paper dark:bg-sun dark:text-[#12204a]">
-                <Gamepad2 className="size-5" aria-hidden />
+              <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-ink text-paper md:size-10 md:rounded-xl dark:bg-sun dark:text-[#12204a]">
+                <Gamepad2 className="size-4 md:size-5" aria-hidden />
               </span>
               <div>
-                <p className="font-display text-base font-extrabold text-ink">Eğitsel Oyun</p>
-                <p className="mt-0.5 text-xs text-muted">
+                <p className="font-display text-sm font-extrabold text-ink md:text-base">Eğitsel Oyun</p>
+                <p className="mt-0.5 text-[11px] leading-snug text-muted md:text-xs">
                   Eşleştirme, çarkıfelek, hafıza oyunu, sınıflandırma ve yarışmalar
                 </p>
               </div>
@@ -182,18 +184,18 @@ export function ActivityManager({
               type="button"
               onClick={() => setKind('activity')}
               className={cn(
-                'flex items-start gap-3 rounded-2xl border-2 p-4 text-left transition',
+                'flex items-start gap-2.5 rounded-xl border p-3 text-left transition md:gap-3 md:rounded-2xl md:border-2 md:p-4',
                 kind === 'activity'
                   ? 'border-ink bg-brand-soft text-ink shadow-[0_2px_0_0_var(--color-ink)] dark:border-brand/60 dark:shadow-none'
                   : 'border-line bg-card text-ink-soft hover:border-ink dark:hover:border-sun/60',
               )}
             >
-              <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-brand text-white">
-                <Puzzle className="size-5" aria-hidden />
+              <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-brand text-white md:size-10 md:rounded-xl">
+                <Puzzle className="size-4 md:size-5" aria-hidden />
               </span>
               <div>
-                <p className="font-display text-base font-extrabold text-ink">İnteraktif Etkinlik</p>
-                <p className="mt-0.5 text-xs text-muted">
+                <p className="font-display text-sm font-extrabold text-ink md:text-base">İnteraktif Etkinlik</p>
+                <p className="mt-0.5 text-[11px] leading-snug text-muted md:text-xs">
                   H5P çalışma kartları, PhET simülasyonları, kronoloji ve etkileşimli çalışma kağıtları
                 </p>
               </div>

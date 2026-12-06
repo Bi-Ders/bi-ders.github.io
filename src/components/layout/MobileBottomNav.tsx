@@ -1,7 +1,8 @@
+import { useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { BookOpen, Compass, Home, MessageSquare, User } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
-import { cn } from '../../lib/utils'
+import { cn, initials } from '../../lib/utils'
 
 const EXPLORE_PREFIXES = [
   '/testler',
@@ -29,17 +30,24 @@ export function MobileBottomNav({
   onToggleExplore,
   onCloseExplore,
 }: MobileBottomNavProps) {
-  const { user, openAuth } = useAuth()
+  const { user, profile, openAuth } = useAuth()
   const { pathname } = useLocation()
+  const [failedAvatarSrc, setFailedAvatarSrc] = useState<string | null>(null)
 
   const isHome = pathname === '/'
   const isLessons = pathname === '/dersler' || pathname.startsWith('/dersler/')
   const isForum = pathname === '/forum' || pathname.startsWith('/forum/')
-  const isProfile = pathname === '/profil' || pathname === '/giris'
+  const isProfilePage = pathname === '/profil'
+  const isAuthPage = pathname === '/giris'
   const isExploreRoute = EXPLORE_PREFIXES.some(
     (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
   )
   const isExploreActive = exploreOpen || isExploreRoute
+
+  const avatarSrc = profile?.avatar_url?.trim() || null
+  const showAvatarImg = Boolean(avatarSrc && failedAvatarSrc !== avatarSrc)
+  const avatarLabel = profile?.full_name?.trim() || profile?.username?.trim() || user?.email || 'Üye'
+  const isProfileActive = isProfilePage && !exploreOpen
 
   const itemClass = (active: boolean) =>
     cn(
@@ -122,13 +130,35 @@ export function MobileBottomNav({
           <Link
             to="/profil"
             onClick={onCloseExplore}
-            aria-current={isProfile && !exploreOpen ? 'page' : undefined}
-            className={itemClass(isProfile && !exploreOpen)}
+            aria-current={isProfileActive ? 'page' : undefined}
+            className={itemClass(isProfileActive)}
           >
-            <span className={iconWrapClass(isProfile && !exploreOpen)}>
-              <User className="size-[19px]" strokeWidth={isProfile && !exploreOpen ? 2.3 : 1.9} aria-hidden />
+            <span className="grid h-7 w-12 place-items-center">
+              {showAvatarImg ? (
+                <img
+                  key={avatarSrc}
+                  src={avatarSrc!}
+                  alt=""
+                  onError={() => setFailedAvatarSrc(avatarSrc)}
+                  referrerPolicy="no-referrer"
+                  className={cn(
+                    'w-6 h-6 shrink-0 rounded-full object-cover transition',
+                    isProfileActive ? 'ring-2 ring-amber-400' : 'ring-1 ring-line-strong',
+                  )}
+                />
+              ) : (
+                <span
+                  aria-hidden
+                  className={cn(
+                    'grid w-6 h-6 shrink-0 place-items-center rounded-full bg-brand text-[10px] font-extrabold text-white transition dark:bg-[#243b7a] dark:text-[#f9f7f0]',
+                    isProfileActive ? 'ring-2 ring-amber-400' : 'ring-1 ring-line-strong',
+                  )}
+                >
+                  {initials(avatarLabel)}
+                </span>
+              )}
             </span>
-            <span className={cn('text-[11px] leading-none', isProfile && !exploreOpen ? 'font-bold' : 'font-medium')}>
+            <span className={cn('text-[11px] leading-none', isProfileActive ? 'font-bold' : 'font-medium')}>
               Profil
             </span>
           </Link>
@@ -139,12 +169,12 @@ export function MobileBottomNav({
               onCloseExplore()
               openAuth('login')
             }}
-            className={itemClass(isProfile && !exploreOpen)}
+            className={itemClass(isAuthPage && !exploreOpen)}
           >
-            <span className={iconWrapClass(isProfile && !exploreOpen)}>
-              <User className="size-[19px]" strokeWidth={isProfile && !exploreOpen ? 2.3 : 1.9} aria-hidden />
+            <span className={iconWrapClass(isAuthPage && !exploreOpen)}>
+              <User className="size-[19px]" strokeWidth={isAuthPage && !exploreOpen ? 2.3 : 1.9} aria-hidden />
             </span>
-            <span className={cn('text-[11px] leading-none', isProfile && !exploreOpen ? 'font-bold' : 'font-medium')}>
+            <span className={cn('text-[11px] leading-none', isAuthPage && !exploreOpen ? 'font-bold' : 'font-medium')}>
               Profil
             </span>
           </button>

@@ -181,12 +181,14 @@ export function QuizManager({
   }
 
   return (
-    <div className="space-y-8">
-      <form onSubmit={handleSubmit} className="card space-y-6 p-4 sm:p-7">
+    <div className="space-y-5 md:space-y-8">
+      <form onSubmit={handleSubmit} className="card space-y-4 p-3.5 sm:p-5 md:space-y-6 md:p-7">
         <div>
-          <p className="eyebrow">Online Test Motoru (/testler)</p>
-          <h2 className="mt-1 text-xl font-extrabold text-ink">Yeni Çoktan Seçmeli Online Test Oluştur</h2>
-          <p className="mt-1 text-sm text-muted">
+          <p className="eyebrow text-[11px] md:text-xs">Online Test Motoru (/testler)</p>
+          <h2 className="mt-0.5 text-lg leading-snug font-extrabold text-ink md:mt-1 md:text-xl">
+            Yeni Çoktan Seçmeli Online Test Oluştur
+          </h2>
+          <p className="mt-1 text-xs leading-relaxed text-muted md:text-sm">
             Soruları, cevap şıklarını, doğru seçeneği ve çözüm açıklamasını gir; testin anında geri sayımlı test motorunda çözülmeye hazır olsun.
           </p>
         </div>
