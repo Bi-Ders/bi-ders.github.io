@@ -14,7 +14,7 @@ export type ChangelogEntry = {
 }
 
 /**
- * Ana sürüm (V1.x, V2.x...) konu başlıkları
+ * Ana sürüm (V1, V2...) konu başlıkları
  */
 export const MAJOR_SERIES_TITLES: Record<number, string> = {
   1: 'Platform Lansmanı & Mobil Deneyim',
@@ -27,7 +27,7 @@ export const CHANGELOG: ChangelogEntry[] = [
   {
     version: 'V1.1.0',
     title: 'Mobil Alt Bar, Keşfet & Hızlı Bakış',
-    date: '7 Aralık 2026',
+    date: '7 Ara 2026',
     major: 1,
     items: [
       {

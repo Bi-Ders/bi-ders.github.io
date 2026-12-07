@@ -1,24 +1,24 @@
 import { useMemo, useState } from 'react'
-import { Calendar, ChevronDown } from 'lucide-react'
+import { ChevronDown } from 'lucide-react'
 import { siteConfig } from '../config/site'
 import {
   CHANGELOG,
   CURRENT_VERSION,
   MAJOR_SERIES_TITLES,
   type ChangelogEntry,
+  type ChangelogItem,
   type ChangelogItemType,
 } from '../data/changelog'
 import { usePageMeta } from '../hooks'
 import { cn } from '../lib/utils'
 import { Badge, PageHeader } from '../components/ui/Display'
 
-const ITEM_BADGE: Record<
-  ChangelogItemType,
-  { label: string; tone: 'success' | 'brand' | 'sun' }
-> = {
-  new: { label: 'Yeni', tone: 'success' },
-  improved: { label: 'İyileştirme', tone: 'brand' },
-  fixed: { label: 'Düzeltme', tone: 'sun' },
+const CATEGORY_ORDER: ChangelogItemType[] = ['new', 'improved', 'fixed']
+
+const CATEGORY_META: Record<ChangelogItemType, { label: string; colorClass: string }> = {
+  new: { label: 'Yenilikler', colorClass: 'text-success' },
+  improved: { label: 'İyileştirmeler', colorClass: 'text-brand-dark' },
+  fixed: { label: 'Düzeltmeler', colorClass: 'text-sun-dark' },
 }
 
 type MajorGroup = {
@@ -42,11 +42,24 @@ function buildMajorGroups(entries: ChangelogEntry[]): MajorGroup[] {
     .sort(([a], [b]) => b - a)
     .map(([major, majorEntries]) => ({
       major,
-      title: MAJOR_SERIES_TITLES[major] ?? `V${major}.x Sürüm Serisi`,
+      title: MAJOR_SERIES_TITLES[major] ?? `V${major} Sürüm Serisi`,
       latestVersion: majorEntries[0]?.version ?? `V${major}.0.0`,
       entries: majorEntries,
       totalItems: majorEntries.reduce((sum, e) => sum + e.items.length, 0),
     }))
+}
+
+function groupItemsByType(items: ChangelogItem[]) {
+  const grouped = new Map<ChangelogItemType, string[]>()
+  for (const item of items) {
+    const list = grouped.get(item.type)
+    if (list) list.push(item.text)
+    else grouped.set(item.type, [item.text])
+  }
+  return CATEGORY_ORDER.filter((type) => grouped.has(type)).map((type) => ({
+    type,
+    items: grouped.get(type) ?? [],
+  }))
 }
 
 export function ChangelogPage() {
@@ -87,26 +100,17 @@ export function ChangelogPage() {
 
             return (
               <div key={majorGroup.major} className="card overflow-hidden">
-                {/* Üst Katman: Ana Sürüm (V1.x, V2.x...) */}
+                {/* Ana Sürüm Başlığı (V1, V2...) */}
                 <button
                   type="button"
                   onClick={() => toggleMajor(majorGroup.major)}
                   aria-expanded={isOpen}
                   aria-controls={panelId}
-                  className="flex w-full items-center justify-between gap-3 p-3.5 text-left transition hover:bg-paper/60 sm:p-4 dark:hover:bg-[#0d1838]/55"
+                  className="flex w-full items-center justify-between gap-3 px-3.5 py-3 text-left transition hover:bg-paper-deep/50 sm:px-5 sm:py-4"
                 >
                   <span className="min-w-0">
                     <span className="flex flex-wrap items-center gap-2">
-                      <span
-                        className={cn(
-                          'inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-semibold tracking-tight',
-                          isLatestMajor
-                            ? 'border-amber-400/40 bg-amber-400/15 text-amber-700 dark:border-amber-400/30 dark:bg-amber-400/15 dark:text-amber-300'
-                            : 'border-line bg-paper-deep text-ink-soft dark:border-white/10 dark:bg-slate-800/80 dark:text-slate-300',
-                        )}
-                      >
-                        V{majorGroup.major}.x
-                      </span>
+                      <Badge tone={isLatestMajor ? 'sun' : 'neutral'}>V{majorGroup.major}</Badge>
                       <span className="text-base font-semibold text-ink">{majorGroup.title}</span>
                     </span>
                     <span className="mt-1 block truncate text-xs text-muted">
@@ -115,7 +119,7 @@ export function ChangelogPage() {
                   </span>
 
                   <span className="flex shrink-0 items-center gap-2">
-                    <Badge tone={isLatestMajor ? 'ink' : 'brand'}>{majorGroup.latestVersion}</Badge>
+                    <Badge tone={isLatestMajor ? 'ink' : 'neutral'}>{majorGroup.latestVersion}</Badge>
                     <ChevronDown
                       className={cn(
                         'size-4.5 text-muted transition-transform duration-200',
@@ -126,44 +130,63 @@ export function ChangelogPage() {
                   </span>
                 </button>
 
-                {/* Sürüm Kartları (Zaman Çizgisi + Ayrı Kartlar) */}
+                {/* Sürümler — tek kart içinde ince ayırıcıyla tam genişlikte */}
                 {isOpen && (
-                  <div
-                    id={panelId}
-                    className="border-t border-line bg-paper/45 p-3.5 sm:p-4 dark:border-white/10 dark:bg-[#0a132c]/60"
-                  >
-                    <div className="relative space-y-3 pl-5 before:absolute before:top-3 before:bottom-3 before:left-[7px] before:w-px before:bg-line dark:before:bg-white/10 sm:pl-6">
-                      {majorGroup.entries.map((entry) => {
-                        const isLatest = entry.version === CURRENT_VERSION
-                        return (
-                          <div key={entry.version} className="relative">
-                            {/* Zaman çizgisi noktası */}
-                            <span
-                              className={cn(
-                                'absolute top-4 -left-5 size-3.5 rounded-full border-2 border-paper sm:-left-6 dark:border-[#0a132c]',
-                                isLatest
-                                  ? 'bg-amber-400 ring-4 ring-amber-400/20'
-                                  : 'bg-slate-400 ring-4 ring-slate-400/15 dark:bg-sky-400/75 dark:ring-sky-400/15',
-                              )}
-                              aria-hidden
-                            />
+                  <div id={panelId} className="divide-y divide-line border-t border-line">
+                    {majorGroup.entries.map((entry) => {
+                      const isLatest = entry.version === CURRENT_VERSION
+                      const groups = groupItemsByType(entry.items)
 
-                            <article
-                              className={cn(
-                                'rounded-xl border border-line bg-paper/95 p-3.5 shadow-xs sm:p-4 dark:border-white/10 dark:bg-slate-900/60',
-                                'border-l-2',
-                                isLatest
-                                  ? 'border-l-amber-400 dark:border-l-amber-400'
-                                  : 'border-l-slate-400/70 dark:border-l-sky-400/50',
-                              )}
-                            >
-                              <ReleaseHeader entry={entry} isLatest={isLatest} />
-                              <ReleaseItemList items={entry.items} />
-                            </article>
+                      return (
+                        <article key={entry.version} className="px-3.5 py-3.5 sm:px-5 sm:py-4">
+                          <div className="flex items-baseline justify-between gap-2">
+                            <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                              <span
+                                className={cn(
+                                  'shrink-0 text-xs font-semibold',
+                                  isLatest ? 'text-sun-dark' : 'text-muted',
+                                )}
+                              >
+                                {entry.version}
+                              </span>
+                              <h3 className="text-sm font-semibold text-ink">{entry.title}</h3>
+                            </div>
+                            <time className="shrink-0 text-xs text-muted">{entry.date}</time>
                           </div>
-                        )
-                      })}
-                    </div>
+
+                          <div className="mt-2.5 space-y-2.5">
+                            {groups.map(({ type, items }) => {
+                              const meta = CATEGORY_META[type]
+                              return (
+                                <div key={type}>
+                                  <h4
+                                    className={cn(
+                                      'text-[11px] font-semibold tracking-wide uppercase',
+                                      meta.colorClass,
+                                    )}
+                                  >
+                                    {meta.label}
+                                  </h4>
+                                  <ul className="mt-1 space-y-1">
+                                    {items.map((text, idx) => (
+                                      <li
+                                        key={idx}
+                                        className="flex items-start gap-2 text-sm leading-snug text-ink-soft"
+                                      >
+                                        <span className="mt-[2px] select-none text-muted" aria-hidden>
+                                          •
+                                        </span>
+                                        <span>{text}</span>
+                                      </li>
+                                    ))}
+                                  </ul>
+                                </div>
+                              )
+                            })}
+                          </div>
+                        </article>
+                      )
+                    })}
                   </div>
                 )}
               </div>
@@ -172,50 +195,5 @@ export function ChangelogPage() {
         </div>
       </section>
     </div>
-  )
-}
-
-function ReleaseHeader({ entry, isLatest }: { entry: ChangelogEntry; isLatest: boolean }) {
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line/70 pb-2.5 dark:border-white/5">
-      <div className="flex flex-wrap items-center gap-2">
-        <span
-          className={cn(
-            'inline-flex items-center rounded-md px-2 py-0.5 text-xs font-semibold',
-            isLatest
-              ? 'bg-amber-400/20 text-amber-800 dark:bg-amber-400/15 dark:text-amber-300'
-              : 'bg-slate-200/80 text-slate-700 dark:bg-slate-800 dark:text-sky-300',
-          )}
-        >
-          {entry.version}
-        </span>
-        <h3 className="text-sm font-semibold text-ink sm:text-base">{entry.title}</h3>
-      </div>
-      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted">
-        <Calendar className="size-3.5" aria-hidden />
-        {entry.date}
-      </span>
-    </div>
-  )
-}
-
-function ReleaseItemList({ items }: { items: ChangelogEntry['items'] }) {
-  return (
-    <ul className="mt-3 space-y-2">
-      {items.map((item, idx) => {
-        const meta = ITEM_BADGE[item.type]
-        return (
-          <li
-            key={`${item.type}-${idx}`}
-            className="flex items-start gap-2 text-sm leading-relaxed text-ink-soft"
-          >
-            <Badge tone={meta.tone} className="mt-0.5 shrink-0">
-              {meta.label}
-            </Badge>
-            <span>{item.text}</span>
-          </li>
-        )
-      })}
-    </ul>
   )
 }
