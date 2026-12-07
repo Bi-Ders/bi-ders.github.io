@@ -13,9 +13,11 @@ import {
   Mail,
   NotebookText,
   Presentation,
+  Sparkles,
   X,
 } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
+import { CURRENT_VERSION } from '../../data/changelog'
 import { useLockBody } from '../../hooks'
 import { cn } from '../../lib/utils'
 import { ThemeToggleRow } from '../ui/ThemeToggle'
@@ -186,6 +188,17 @@ export function MobileExploreSheet({ open, onClose }: MobileExploreSheetProps) {
                 <span>Çıkış Yap</span>
               </button>
             )}
+          </div>
+
+          <div className="mt-4 flex justify-center border-t border-line pt-3">
+            <Link
+              to="/yenilikler"
+              onClick={onClose}
+              className="inline-flex items-center gap-1.5 rounded-full border border-line-strong bg-card px-3.5 py-1.5 text-xs font-bold text-ink-soft transition hover:border-ink hover:text-ink dark:bg-[#192b5e] dark:hover:border-sun/60 dark:hover:text-sun"
+            >
+              <Sparkles className="size-3.5 text-brand dark:text-sun" aria-hidden />
+              <span>{CURRENT_VERSION} · Yenilikler</span>
+            </Link>
           </div>
         </div>
       </div>
