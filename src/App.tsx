@@ -21,6 +21,7 @@ const BookDetailPage = lazy(() => import('./pages/BookDetailPage').then((m) => (
 const SearchPage = lazy(() => import('./pages/SearchPage').then((m) => ({ default: m.SearchPage })))
 const AboutPage = lazy(() => import('./pages/AboutPage').then((m) => ({ default: m.AboutPage })))
 const ContactPage = lazy(() => import('./pages/ContactPage').then((m) => ({ default: m.ContactPage })))
+const ChangelogPage = lazy(() => import('./pages/ChangelogPage').then((m) => ({ default: m.ChangelogPage })))
 const AuthPage = lazy(() => import('./pages/AuthPage').then((m) => ({ default: m.AuthPage })))
 const AuthCallbackPage = lazy(() => import('./pages/AuthPage').then((m) => ({ default: m.AuthCallbackPage })))
 const ResetPasswordPage = lazy(() => import('./pages/AuthPage').then((m) => ({ default: m.ResetPasswordPage })))
@@ -95,6 +96,7 @@ export function App() {
                 <Route path="ara" element={<SearchPage />} />
                 <Route path="hakkimizda" element={<AboutPage />} />
                 <Route path="iletisim" element={<ContactPage />} />
+                <Route path="yenilikler" element={<ChangelogPage />} />
 
                 {/* Kimlik doğrulama */}
                 <Route path="giris" element={<AuthPage mode="login" />} />
