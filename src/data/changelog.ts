@@ -9,7 +9,23 @@ export type ChangelogEntry = {
   version: string
   date: string
   major: number
+  minor: number
   items: ChangelogItem[]
+}
+
+/**
+ * Ana sürüm (v1.x, v2.x...) konu başlıkları
+ */
+export const MAJOR_SERIES_TITLES: Record<number, string> = {
+  1: 'Platform Lansmanı & Mobil Deneyim',
+}
+
+/**
+ * Ara sürüm serisi (v1.1.x, v1.0.x...) konu başlıkları — anahtar: `${major}.${minor}`
+ */
+export const MINOR_SERIES_TITLES: Record<string, string> = {
+  '1.1': 'Mobil Alt Bar, Keşfet & Hızlı Bakış',
+  '1.0': 'İlk Yayın',
 }
 
 /**
@@ -20,6 +36,7 @@ export const CHANGELOG: ChangelogEntry[] = [
     version: 'v1.1.0',
     date: '7 Aralık 2026',
     major: 1,
+    minor: 1,
     items: [
       {
         type: 'new',
@@ -51,6 +68,7 @@ export const CHANGELOG: ChangelogEntry[] = [
     version: 'v1.0.0',
     date: 'Kasım 2026',
     major: 1,
+    minor: 0,
     items: [
       {
         type: 'new',
