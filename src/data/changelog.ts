@@ -5,11 +5,14 @@ export type ChangelogItem = {
   text: string
 }
 
+export const CHANGELOG_REPO_URL = 'https://github.com/Bi-Ders/bi-ders.github.io'
+
 export type ChangelogEntry = {
   version: string
   title: string
   date: string
   major: number
+  tag?: string
   items: ChangelogItem[]
 }
 
@@ -29,6 +32,7 @@ export const CHANGELOG: ChangelogEntry[] = [
     title: 'Mobil Alt Bar, Keşfet & Hızlı Bakış',
     date: '7 Ara 2026',
     major: 1,
+    tag: 'v1.1.0',
     items: [
       {
         type: 'new',
@@ -61,6 +65,7 @@ export const CHANGELOG: ChangelogEntry[] = [
     title: 'İlk Yayın',
     date: 'Kasım 2026',
     major: 1,
+    tag: 'v1.0.0',
     items: [
       {
         type: 'new',

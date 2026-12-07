@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react'
-import { ChevronDown } from 'lucide-react'
+import { ArrowUpRight, ChevronDown } from 'lucide-react'
 import { siteConfig } from '../config/site'
 import {
   CHANGELOG,
+  CHANGELOG_REPO_URL,
   CURRENT_VERSION,
   MAJOR_SERIES_TITLES,
   type ChangelogEntry,
@@ -62,6 +63,13 @@ function groupItemsByType(items: ChangelogItem[]) {
   }))
 }
 
+function getReleaseCodeUrl(tag?: string, prevTag?: string): string | null {
+  if (!tag) return null
+  return prevTag
+    ? `${CHANGELOG_REPO_URL}/compare/${prevTag}...${tag}`
+    : `${CHANGELOG_REPO_URL}/tree/${tag}`
+}
+
 export function ChangelogPage() {
   usePageMeta(
     'Sürüm Notları ve Yenilikler',
@@ -69,6 +77,13 @@ export function ChangelogPage() {
   )
 
   const majorGroups = useMemo(() => buildMajorGroups(CHANGELOG), [])
+  const prevTagByVersion = useMemo(() => {
+    const map = new Map<string, string | undefined>()
+    for (let i = 0; i < CHANGELOG.length; i++) {
+      map.set(CHANGELOG[i].version, CHANGELOG[i + 1]?.tag)
+    }
+    return map
+  }, [])
   const latestMajor = majorGroups[0]?.major
 
   const [openMajors, setOpenMajors] = useState<Record<number, boolean>>(() =>
@@ -152,6 +167,8 @@ export function ChangelogPage() {
                     {majorGroup.entries.map((entry) => {
                       const isLatest = entry.version === CURRENT_VERSION
                       const groups = groupItemsByType(entry.items)
+                      const prevTag = prevTagByVersion.get(entry.version)
+                      const codeUrl = getReleaseCodeUrl(entry.tag, prevTag)
 
                       return (
                         <article key={entry.version} className="px-4 py-3.5 sm:px-5 sm:py-4">
@@ -167,7 +184,25 @@ export function ChangelogPage() {
                               </span>
                               <h3 className="text-sm font-semibold text-ink">{entry.title}</h3>
                             </div>
-                            <time className="shrink-0 text-xs text-muted">{entry.date}</time>
+                            <div className="flex shrink-0 items-center gap-2 text-xs text-muted">
+                              <time>{entry.date}</time>
+                              {codeUrl && (
+                                <a
+                                  href={codeUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  title={
+                                    prevTag
+                                      ? `${prevTag} ile ${entry.tag} arasındaki değişiklikleri GitHub'da gör`
+                                      : `${entry.tag} kodlarını GitHub'da gör`
+                                  }
+                                  className="inline-flex items-center gap-0.5 font-medium text-muted transition hover:text-ink"
+                                >
+                                  <span>Kod</span>
+                                  <ArrowUpRight className="size-3" aria-hidden />
+                                </a>
+                              )}
+                            </div>
                           </div>
 
                           <div className="mt-3 space-y-3">
