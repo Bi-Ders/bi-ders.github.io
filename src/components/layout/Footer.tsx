@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom'
 import { ExternalLink, Mail, MapPin, Phone } from 'lucide-react'
 import { siteConfig } from '../../config/site'
+import { CURRENT_VERSION } from '../../data/changelog'
 import { Logo } from '../ui/Display'
 import { SocialIcon } from '../ui/BrandIcons'
 
@@ -81,9 +82,18 @@ export function Footer() {
 
       <div className="border-t border-[#f9f7f0]/15">
         <div className="container-page flex flex-col gap-4 py-6 text-sm text-[#f9f7f0]/70 md:flex-row md:items-center md:justify-between">
-          <p>
-            © {year} {siteConfig.name} Tüm hakları saklıdır.
-          </p>
+          <div className="flex flex-wrap items-center gap-3">
+            <p>
+              © {year} {siteConfig.name} Tüm hakları saklıdır.
+            </p>
+            <Link
+              to="/yenilikler"
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#f9f7f0]/20 bg-[#f9f7f0]/8 px-3 py-1 text-xs font-bold text-[#f9f7f0]/90 transition hover:border-sun hover:bg-sun hover:text-[#12204a]"
+            >
+              <span className="size-1.5 rounded-full bg-sun" aria-hidden />
+              <span>{CURRENT_VERSION} · Yenilikler</span>
+            </Link>
+          </div>
           <nav aria-label="Yasal bağlantılar">
             <ul className="flex flex-wrap gap-x-5 gap-y-2">
               {siteConfig.legalNav.map((l) => (
