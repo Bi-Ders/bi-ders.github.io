@@ -15,6 +15,7 @@ const EXPLORE_PREFIXES = [
   '/evraklar',
   '/hakkimizda',
   '/iletisim',
+  '/yenilikler',
   '/admin',
   '/ara',
 ]
