@@ -99,18 +99,26 @@ export function ChangelogPage() {
             const panelId = `major-V${majorGroup.major}`
 
             return (
-              <div key={majorGroup.major} className="card overflow-hidden">
+              <div
+                key={majorGroup.major}
+                className="overflow-hidden rounded-3xl border border-line bg-card/85 shadow-card backdrop-blur-md dark:border-white/10 dark:bg-card/70"
+              >
                 {/* Ana Sürüm Başlığı (V1, V2...) */}
                 <button
                   type="button"
                   onClick={() => toggleMajor(majorGroup.major)}
                   aria-expanded={isOpen}
                   aria-controls={panelId}
-                  className="flex w-full items-center justify-between gap-3 px-3.5 py-3 text-left transition hover:bg-paper-deep/50 sm:px-5 sm:py-4"
+                  className="flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition hover:bg-paper-deep/45 sm:px-5 sm:py-4"
                 >
                   <span className="min-w-0">
                     <span className="flex flex-wrap items-center gap-2">
-                      <Badge tone={isLatestMajor ? 'sun' : 'neutral'}>V{majorGroup.major}</Badge>
+                      <Badge
+                        tone={isLatestMajor ? 'sun' : 'neutral'}
+                        className="rounded-full px-2.5 py-0.5 text-sm font-semibold"
+                      >
+                        V{majorGroup.major}
+                      </Badge>
                       <span className="text-base font-semibold text-ink">{majorGroup.title}</span>
                     </span>
                     <span className="mt-1 block truncate text-xs text-muted">
@@ -119,7 +127,12 @@ export function ChangelogPage() {
                   </span>
 
                   <span className="flex shrink-0 items-center gap-2">
-                    <Badge tone={isLatestMajor ? 'ink' : 'neutral'}>{majorGroup.latestVersion}</Badge>
+                    <Badge
+                      tone={isLatestMajor ? 'ink' : 'neutral'}
+                      className="rounded-full px-2.5 py-0.5 text-xs font-semibold"
+                    >
+                      {majorGroup.latestVersion}
+                    </Badge>
                     <ChevronDown
                       className={cn(
                         'size-4.5 text-muted transition-transform duration-200',
@@ -132,18 +145,21 @@ export function ChangelogPage() {
 
                 {/* Sürümler — tek kart içinde ince ayırıcıyla tam genişlikte */}
                 {isOpen && (
-                  <div id={panelId} className="divide-y divide-line border-t border-line">
+                  <div
+                    id={panelId}
+                    className="divide-y divide-line border-t border-line dark:divide-white/10 dark:border-white/10"
+                  >
                     {majorGroup.entries.map((entry) => {
                       const isLatest = entry.version === CURRENT_VERSION
                       const groups = groupItemsByType(entry.items)
 
                       return (
-                        <article key={entry.version} className="px-3.5 py-3.5 sm:px-5 sm:py-4">
+                        <article key={entry.version} className="px-4 py-3.5 sm:px-5 sm:py-4">
                           <div className="flex items-baseline justify-between gap-2">
                             <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
                               <span
                                 className={cn(
-                                  'shrink-0 text-xs font-semibold',
+                                  'shrink-0 text-sm font-semibold',
                                   isLatest ? 'text-sun-dark' : 'text-muted',
                                 )}
                               >
@@ -154,7 +170,7 @@ export function ChangelogPage() {
                             <time className="shrink-0 text-xs text-muted">{entry.date}</time>
                           </div>
 
-                          <div className="mt-2.5 space-y-2.5">
+                          <div className="mt-3 space-y-3">
                             {groups.map(({ type, items }) => {
                               const meta = CATEGORY_META[type]
                               return (
@@ -167,11 +183,11 @@ export function ChangelogPage() {
                                   >
                                     {meta.label}
                                   </h4>
-                                  <ul className="mt-1 space-y-1">
+                                  <ul className="mt-1 divide-y divide-line/45 dark:divide-white/[0.06]">
                                     {items.map((text, idx) => (
                                       <li
                                         key={idx}
-                                        className="flex items-start gap-2 text-sm leading-snug text-ink-soft"
+                                        className="flex items-start gap-2 py-2 text-sm leading-snug text-ink-soft first:pt-1.5 last:pb-0"
                                       >
                                         <span className="mt-[2px] select-none text-muted" aria-hidden>
                                           •
